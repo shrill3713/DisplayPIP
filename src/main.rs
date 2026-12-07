@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::io;
 use std::mem::size_of;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::{
     core::*,
@@ -39,6 +41,9 @@ use windows::{
 };
 
 const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+const PRESENT_INTERVAL: Duration = Duration::from_nanos(33_333_334);
+const WM_PRESENT_STATUS: u32 = WM_APP + 1;
+static NEXT_CAPTURE_ID: AtomicUsize = AtomicUsize::new(1);
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -183,6 +188,7 @@ fn mon_label(m: &Mon) -> String {
 }
 
 struct Capture {
+    id: usize,
     window: HWND,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -191,6 +197,7 @@ struct Capture {
 
 impl Capture {
     unsafe fn start(parent: HWND, source: &Mon, rect: RECT) -> Result<Self> {
+        let id = NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let window = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -203,8 +210,8 @@ impl Capture {
             instance,
             None,
         )?;
-        match Self::start_inner(source, window, 0) {
-            Ok((pool, session, token)) => Ok(Self { window, pool, session, token }),
+        match Self::start_inner(source, window, parent, id) {
+            Ok((pool, session, token)) => Ok(Self { id, window, pool, session, token }),
             Err(error) => {
                 let _ = DestroyWindow(window);
                 Err(error)
@@ -215,7 +222,8 @@ impl Capture {
     fn start_inner(
         src: &Mon,
         hwnd: HWND,
-        sync: u32,
+        parent: HWND,
+        id: usize,
     ) -> Result<(
         Direct3D11CaptureFramePool,
         GraphicsCaptureSession,
@@ -284,6 +292,9 @@ impl Capture {
         let ctx_h = ctx.clone();
         let mut pool_size = (size.Width as u32, size.Height as u32);
         let mut swap_size = pool_size;
+        let mut last_present_attempt: Option<Instant> = None;
+        let mut last_error: Option<HRESULT> = None;
+        let parent_handle = parent.0 as usize;
 
         let token = pool.FrameArrived(&TypedEventHandler::<
             Direct3D11CaptureFramePool,
@@ -293,35 +304,59 @@ impl Capture {
                 Ok(f) => f,
                 Err(_) => return Ok(()),
             };
-            // If the source resolution changes, recreate the pool and skip this frame.
-            let cs = frame.ContentSize()?;
-            let cs_u = (cs.Width as u32, cs.Height as u32);
-            if cs_u != pool_size {
-                pool_h.Recreate(dev_h.get(), PIXEL_FORMAT, 2, cs)?;
-                pool_size = cs_u;
+            // Consume incoming frames even when skipping them so the pool stays fresh.
+            let now = Instant::now();
+            if last_present_attempt.is_some_and(|last| now.duration_since(last) < PRESENT_INTERVAL) {
                 return Ok(());
             }
-            if swap_size != pool_size {
-                unsafe {
-                    swap_h.ResizeBuffers(
-                        0,
-                        pool_size.0,
-                        pool_size.1,
-                        DXGI_FORMAT_UNKNOWN,
-                        DXGI_SWAP_CHAIN_FLAG(0),
-                    )?;
+            last_present_attempt = Some(now);
+
+            let present = (|| -> Result<bool> {
+                let size = frame.ContentSize()?;
+                if size.Width <= 0 || size.Height <= 0 {
+                    return Ok(false);
                 }
-                swap_size = pool_size;
-            }
-            let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-            let tex: ID3D11Texture2D = unsafe { access.GetInterface()? };
-            let back: ID3D11Texture2D = unsafe { swap_h.GetBuffer(0)? };
-            unsafe {
-                ctx_h.CopyResource(&back, &tex);
-            }
-            drop(back);
-            unsafe {
-                let _ = swap_h.Present(sync, DXGI_PRESENT(0));
+                let dimensions = (size.Width as u32, size.Height as u32);
+                if dimensions != pool_size {
+                    drop(frame);
+                    pool_h.Recreate(dev_h.get(), PIXEL_FORMAT, 2, size)?;
+                    pool_size = dimensions;
+                    return Ok(false);
+                }
+                if swap_size != pool_size {
+                    unsafe {
+                        swap_h.ResizeBuffers(
+                            0,
+                            pool_size.0,
+                            pool_size.1,
+                            DXGI_FORMAT_UNKNOWN,
+                            DXGI_SWAP_CHAIN_FLAG(0),
+                        )?;
+                    }
+                    swap_size = pool_size;
+                }
+                let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+                let tex: ID3D11Texture2D = unsafe { access.GetInterface()? };
+                let back: ID3D11Texture2D = unsafe { swap_h.GetBuffer(0)? };
+                unsafe {
+                    ctx_h.CopyResource(&back, &tex);
+                }
+                drop(back);
+                last_present_attempt = Some(Instant::now());
+                unsafe { swap_h.Present(0, DXGI_PRESENT(0)).ok()? };
+                Ok(true)
+            })();
+            let error = match present {
+                Ok(true) => None,
+                Ok(false) => return Ok(()),
+                Err(error) => Some(error.code()),
+            };
+            if error != last_error {
+                let code = error.map_or(0, |error| error.0 as isize);
+                let preview = HWND(parent_handle as *mut _);
+                if unsafe { PostMessageW(preview, WM_PRESENT_STATUS, WPARAM(id), LPARAM(code)) }.is_ok() {
+                    last_error = error;
+                }
             }
             Ok(())
         }))?;
@@ -635,6 +670,20 @@ unsafe extern "system" fn video_proc(window: HWND, message: u32, wparam: WPARAM,
 
 unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_PRESENT_STATUS => {
+            let current = PREVIEW.with(|preview| {
+                preview.borrow().as_ref().and_then(|preview| preview.capture.as_ref())
+                    .is_some_and(|capture| capture.id == wparam.0)
+            });
+            if current {
+                if lparam.0 == 0 {
+                    set_text(window, "DisplayPIP");
+                } else {
+                    set_text(window, &format!("DisplayPIP | Frame error (0x{:08X})", lparam.0 as u32));
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE | WM_MOVE => {
             remember_window_bounds(window);
             update_capture(window);
