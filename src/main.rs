@@ -1,13 +1,11 @@
-//! screen-mirror (GUI): mirrors one monitor onto another with Windows Graphics Capture + D3D11.
-//! Control window with source/destination pickers. The mirror opens as a floating window
-//! that can be made fullscreen with F11 (Esc leaves fullscreen); stop it with "Stop".
+//! DisplayPIP mirrors a Windows display using Windows Graphics Capture and Direct3D 11.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
+use std::cell::RefCell;
+use std::io;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::path::PathBuf;
 
 use windows::{
     core::*,
@@ -35,52 +33,12 @@ use windows::{
         },
         UI::{
             HiDpi::*,
-            Input::KeyboardAndMouse::EnableWindow,
-            Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW},
             WindowsAndMessaging::*,
         },
     },
 };
 
 const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-
-// Control IDs
-const ID_START: i32 = 1;
-const ID_REFRESH: i32 = 2;
-const ID_VSYNC: i32 = 3;
-const ID_SRC: i32 = 4;
-
-// "Open monitor" dialog control IDs (IDOK/IDCANCEL are 1 and 2)
-const ID_DLG_LIST: i32 = 101;
-const ID_DLG_FULL: i32 = 102;
-const ID_DLG_OPEN: i32 = 103;
-const ID_DLG_CANCEL: i32 = 104;
-
-// Control messages (literals so we do not depend on constant types)
-const M_CB_ADDSTRING: u32 = 0x0143;
-const M_CB_GETCURSEL: u32 = 0x0147;
-const M_CB_SETCURSEL: u32 = 0x014E;
-const M_CB_RESETCONTENT: u32 = 0x014B;
-const M_BM_GETCHECK: u32 = 0x00F0;
-const M_BM_SETCHECK: u32 = 0x00F1;
-const M_WM_SETFONT: u32 = 0x0030;
-
-const WM_MIRROR_CLOSED: u32 = WM_APP + 1;
-const WM_TRAY: u32 = WM_APP + 2;
-
-// Tray menu commands
-const ID_TRAY_OPEN: i32 = 1001;
-const ID_TRAY_EXIT: i32 = 1002;
-
-// Virtual-key codes (Win32::UI::Input::KeyboardAndMouse is not a dependency)
-const VK_F11_KEY: u16 = 0x7A;
-const VK_ESCAPE_KEY: u16 = 0x1B;
-
-static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
-static APP_ICON: AtomicIsize = AtomicIsize::new(0);
-static TRAY_VISIBLE: AtomicBool = AtomicBool::new(false);
-
-// ------------------------------------------------------------------ helpers
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -103,9 +61,21 @@ impl SendDev {
 struct Mon {
     h: HMONITOR,
     rect: RECT,
+    work_area: RECT,
     primary: bool,
     gdi: String,  // e.g. \\.\DISPLAY3
     name: String, // monitor name from its EDID
+    device_path: String,
+}
+
+impl Mon {
+    fn source_id(&self) -> &str {
+        if self.device_path.is_empty() { &self.gdi } else { &self.device_path }
+    }
+
+    fn matches_source(&self, source: Option<&str>) -> bool {
+        source.is_some_and(|id| self.source_id().eq_ignore_ascii_case(id))
+    }
 }
 
 fn utf16_to_string(a: &[u16]) -> String {
@@ -113,8 +83,8 @@ fn utf16_to_string(a: &[u16]) -> String {
     String::from_utf16_lossy(&a[..n])
 }
 
-/// Returns (GDI name, friendly name) pairs for the active monitors.
-fn friendly_names() -> Vec<(String, String)> {
+/// Returns the GDI name, friendly name and device path for each active output.
+fn display_names() -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     unsafe {
         let (mut np, mut nm) = (0u32, 0u32);
@@ -158,6 +128,7 @@ fn friendly_names() -> Vec<(String, String)> {
             out.push((
                 utf16_to_string(&sn.viewGdiDeviceName),
                 utf16_to_string(&tn.monitorFriendlyDeviceName),
+                utf16_to_string(&tn.monitorDevicePath),
             ));
         }
     }
@@ -172,9 +143,11 @@ unsafe extern "system" fn enum_cb(h: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM)
         v.push(Mon {
             h,
             rect: mi.monitorInfo.rcMonitor,
+            work_area: mi.monitorInfo.rcWork,
             primary: mi.monitorInfo.dwFlags & 1 != 0,
             gdi: utf16_to_string(&mi.szDevice),
             name: String::new(),
+            device_path: String::new(),
         });
     }
     BOOL(1)
@@ -185,10 +158,11 @@ fn monitors() -> Vec<Mon> {
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(enum_cb), LPARAM(&mut v as *mut _ as isize));
     }
-    let names = friendly_names();
+    let names = display_names();
     for m in v.iter_mut() {
-        if let Some((_, n)) = names.iter().find(|(g, _)| *g == m.gdi) {
+        if let Some((_, n, path)) = names.iter().find(|(g, _, _)| *g == m.gdi) {
             m.name = n.clone();
+            m.device_path = path.clone();
         }
         if m.name.trim().is_empty() {
             m.name = "Unnamed monitor".to_string();
@@ -208,138 +182,32 @@ fn mon_label(m: &Mon) -> String {
     )
 }
 
-// ------------------------------------------------------------------ mirror engine
-
-struct Mirror {
-    hwnd: HWND,
+struct Capture {
+    window: HWND,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     token: windows::Foundation::EventRegistrationToken,
-    src_idx: usize,
-    dst_idx: usize,
-    fullscreen: bool,
-    saved_style: isize,
-    saved_rect: RECT,
 }
 
-/// Floating window inside the destination monitor: 70% wide, 16:9, centered.
-fn float_rect(dst: &RECT) -> RECT {
-    let mw = (dst.right - dst.left).max(1);
-    let mh = (dst.bottom - dst.top).max(1);
-    let mut w = mw * 7 / 10;
-    let mut h = w * 9 / 16;
-    if h > mh * 8 / 10 {
-        h = mh * 8 / 10;
-        w = h * 16 / 9;
-    }
-    let x = dst.left + (mw - w) / 2;
-    let y = dst.top + (mh - h) / 2;
-    RECT { left: x, top: y, right: x + w, bottom: y + h }
-}
-
-/// Toggles the mirror window between floating and borderless fullscreen (F11).
-unsafe fn toggle_fullscreen(h: HWND) {
-    let go_full = MIRROR.with(|c| {
-        let mut b = c.borrow_mut();
-        match b.as_mut() {
-            Some(m) => {
-                let was_full = m.fullscreen;
-                if !was_full {
-                    let mut r = RECT::default();
-                    let _ = GetWindowRect(h, &mut r);
-                    m.saved_rect = r;
-                    m.saved_style = GetWindowLongPtrW(h, GWL_STYLE);
-                }
-                m.fullscreen = !was_full;
-                m.fullscreen
-            }
-            None => false,
-        }
-    });
-
-    if go_full {
-        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
-        let mut mi: MONITORINFO = std::mem::zeroed();
-        mi.cbSize = size_of::<MONITORINFO>() as u32;
-        let _ = GetMonitorInfoW(mon, &mut mi);
-        let r = mi.rcMonitor;
-        SetWindowLongPtrW(h, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
-        let _ = SetWindowPos(
-            h,
+impl Capture {
+    unsafe fn start(parent: HWND, source: &Mon, rect: RECT) -> Result<Self> {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("DisplayPIPVideo"),
+            w!(""),
+            WS_CHILD | WS_VISIBLE,
+            rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+            parent,
             None,
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top,
-            SWP_NOZORDER | SWP_FRAMECHANGED,
-        );
-    } else {
-        let (style, r) = MIRROR.with(|c| {
-            let b = c.borrow();
-            let m = b.as_ref().unwrap();
-            (m.saved_style, m.saved_rect)
-        });
-        SetWindowLongPtrW(h, GWL_STYLE, style);
-        let _ = SetWindowPos(
-            h,
+            instance,
             None,
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top,
-            SWP_NOZORDER | SWP_FRAMECHANGED,
-        );
-    }
-}
-
-impl Mirror {
-    fn start(src: &Mon, dst: &Mon, vsync: bool) -> Result<Mirror> {
-        let sync: u32 = if vsync { 1 } else { 0 };
-
-        // Floating window inside the destination monitor; F11 toggles fullscreen.
-        let hwnd = unsafe {
-            let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
-            let r = float_rect(&dst.rect);
-            let hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                w!("ScreenMirrorWnd"),
-                w!("Screen Mirror"),
-                WS_OVERLAPPEDWINDOW,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                None,
-                None,
-                hinst,
-                None,
-            )?;
-            hwnd
-        };
-
-        let result = Self::start_inner(src, hwnd, sync);
-        match result {
-            Ok((pool, session, token)) => {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                }
-                Ok(Mirror {
-                    hwnd,
-                    pool,
-                    session,
-                    token,
-                    src_idx: 0,
-                    dst_idx: 0,
-                    fullscreen: false,
-                    saved_style: 0,
-                    saved_rect: RECT::default(),
-                })
-            }
-            Err(e) => {
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-                Err(e)
+        )?;
+        match Self::start_inner(source, window, 0) {
+            Ok((pool, session, token)) => Ok(Self { window, pool, session, token }),
+            Err(error) => {
+                let _ = DestroyWindow(window);
+                Err(error)
             }
         }
     }
@@ -408,6 +276,7 @@ impl Mirror {
         // Frame pool + handler
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt_dev, PIXEL_FORMAT, 2, size)?;
+        let session = pool.CreateCaptureSession(&item)?;
 
         let pool_h = pool.clone();
         let dev_h = SendDev(winrt_dev.clone());
@@ -457,818 +326,472 @@ impl Mirror {
             Ok(())
         }))?;
 
-        let session = pool.CreateCaptureSession(&item)?;
         let _ = session.SetIsCursorCaptureEnabled(true);
         // Windows 11 only; ignored on Windows 10 (yellow border).
         let _ = session.SetIsBorderRequired(false);
-        session.StartCapture()?;
+        if let Err(error) = session.StartCapture() {
+            let _ = pool.RemoveFrameArrived(token);
+            let _ = session.Close();
+            let _ = pool.Close();
+            return Err(error);
+        }
 
         Ok((pool, session, token))
     }
 }
 
-impl Drop for Mirror {
+impl Drop for Capture {
     fn drop(&mut self) {
         let _ = self.pool.RemoveFrameArrived(self.token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
         unsafe {
-            if IsWindow(self.hwnd).as_bool() {
-                let _ = DestroyWindow(self.hwnd);
+            if IsWindow(self.window).as_bool() {
+                let _ = DestroyWindow(self.window);
             }
         }
     }
 }
 
-// ------------------------------------------------------------------ GUI state
+const ID_ALWAYS_ON_TOP: usize = 1;
+const ID_SCALING: usize = 2;
+const ID_FIRST_DISPLAY: usize = 100;
 
-#[derive(Clone, Copy)]
-struct Ui {
-    panel: HWND,
-    cb_src: HWND,
-    chk_vsync: HWND,
-    btn_start: HWND,
-    status: HWND,
+struct Settings {
+    bounds: Option<RECT>,
+    source: Option<String>,
+    always_on_top: bool,
+    stretch: bool,
 }
 
-/// State of the "Open monitor" dialog while it is on screen.
-#[derive(Clone)]
-struct OpenDlg {
-    hwnd: HWND,
-    list: HWND,
-    full: HWND,
-    src: usize,
-    dst: Vec<usize>, // monitor index for each row of the list
-}
-
-thread_local! {
-    static UI: RefCell<Option<Ui>> = RefCell::new(None);
-    static MONS: RefCell<Vec<Mon>> = RefCell::new(Vec::new());
-    static MIRROR: RefCell<Option<Mirror>> = RefCell::new(None);
-    static OPEN_DLG: RefCell<Option<OpenDlg>> = RefCell::new(None);
-    // Last destination (GDI name) and fullscreen choice, remembered per session.
-    static LAST_OPEN: RefCell<Option<(String, bool)>> = RefCell::new(None);
-    // Fullscreen ticked in the dialog, so it can be restored when the source
-    // monitor is deselected. Fullscreen is not allowed on the same monitor.
-    static FULL_PREF: Cell<bool> = Cell::new(false);
-}
-
-unsafe fn make_ctl(
-    parent: HWND,
-    hinst: HINSTANCE,
-    class: PCWSTR,
-    text: &str,
-    style: u32,
-    (x, y, w, h): (i32, i32, i32, i32),
-    id: i32,
-) -> HWND {
-    let t = wide(text);
-    let hw = CreateWindowExW(
-        WINDOW_EX_STYLE(0),
-        class,
-        PCWSTR(t.as_ptr()),
-        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
-        x,
-        y,
-        w,
-        h,
-        parent,
-        HMENU(id as usize as *mut c_void),
-        hinst,
-        None,
-    )
-    .unwrap_or_default();
-    let font = GetStockObject(DEFAULT_GUI_FONT);
-    SendMessageW(hw, M_WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
-    hw
-}
-
-unsafe fn build_ui(parent: HWND) {
-    let hinst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
-    let tab = WS_TABSTOP.0;
-
-    let panel = make_ctl(parent, hinst, w!("ScreenMirrorPanel"), "", 0, (16, 14, 328, 160), 0);
-    make_ctl(parent, hinst, w!("STATIC"), "Left click a monitor to choose the one to mirror.", 0, (16, 178, 328, 18), 0);
-
-    make_ctl(parent, hinst, w!("STATIC"), "Monitor to mirror:", 0, (16, 206, 328, 18), 0);
-    let cb_src = make_ctl(parent, hinst, w!("COMBOBOX"), "", 0x3 | tab, (16, 226, 328, 200), ID_SRC);
-    let chk_vsync = make_ctl(
-        parent,
-        hinst,
-        w!("BUTTON"),
-        "VSync (no tearing, a little more latency)",
-        0x3 | tab, // BS_AUTOCHECKBOX
-        (16, 262, 328, 22),
-        ID_VSYNC,
-    );
-    let btn_start = make_ctl(parent, hinst, w!("BUTTON"), "Open monitor...", 0x1 | tab, (16, 296, 160, 30), ID_START);
-    make_ctl(parent, hinst, w!("BUTTON"), "Refresh monitors", tab, (184, 296, 160, 30), ID_REFRESH);
-    let status = make_ctl(parent, hinst, w!("STATIC"), "Ready.", 0, (16, 334, 328, 42), 0);
-
-    UI.with(|u| {
-        *u.borrow_mut() = Some(Ui { panel, cb_src, chk_vsync, btn_start, status });
-    });
-    refresh_monitors();
-}
-
-unsafe fn fill_combo(cb: HWND, mons: &[Mon], sel: i32) {
-    SendMessageW(cb, M_CB_RESETCONTENT, WPARAM(0), LPARAM(0));
-    for (i, m) in mons.iter().enumerate() {
-        let _ = i;
-        let t = wide(&mon_label(m));
-        SendMessageW(cb, M_CB_ADDSTRING, WPARAM(0), LPARAM(t.as_ptr() as isize));
-    }
-    SendMessageW(cb, M_CB_SETCURSEL, WPARAM(sel.max(0) as usize), LPARAM(0));
-}
-
-unsafe fn refresh_monitors() {
-    let ui = match UI.with(|u| *u.borrow()) {
-        Some(u) => u,
-        None => return,
-    };
-    let old_s = SendMessageW(ui.cb_src, M_CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
-
-    let mons = monitors();
-    let n = mons.len() as i32;
-    let prim = mons.iter().position(|m| m.primary).unwrap_or(0) as i32;
-    let s = if old_s >= 0 && old_s < n { old_s } else { prim };
-
-    fill_combo(ui.cb_src, &mons, s);
-    MONS.with(|m| *m.borrow_mut() = mons);
-    let _ = InvalidateRect(ui.panel, None, FALSE);
-}
-
-unsafe fn stop() {
-    let m = MIRROR.with(|c| c.borrow_mut().take());
-    let was_running = m.is_some();
-    drop(m);
-    if let Some(ui) = UI.with(|u| *u.borrow()) {
-        set_text(ui.btn_start, "Open monitor...");
-        if was_running {
-            set_text(ui.status, "Stopped.");
-        }
-        let _ = InvalidateRect(ui.panel, None, FALSE);
+impl Default for Settings {
+    fn default() -> Self {
+        Self { bounds: None, source: None, always_on_top: true, stretch: false }
     }
 }
 
-/// Opens the dialog that asks where the mirror will be shown and whether it
-/// starts fullscreen. With the mirror already running, the same button stops it.
-unsafe fn toggle() {
-    if MIRROR.with(|c| c.borrow().is_some()) {
-        stop();
-        return;
+impl Settings {
+    fn path() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("DisplayPIP").join("settings.ini"))
     }
-    open_dialog();
-}
 
-unsafe fn open_dialog() {
-    if OPEN_DLG.with(|d| d.borrow().is_some()) {
-        return;
-    }
-    let ui = match UI.with(|u| *u.borrow()) {
-        Some(u) => u,
-        None => return,
-    };
-    let mons = MONS.with(|m| m.borrow().clone());
-    let s = SendMessageW(ui.cb_src, M_CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
-    if s < 0 || s as usize >= mons.len() {
-        set_text(ui.status, "Select a monitor to mirror first.");
-        return;
-    }
-    let src = s as usize;
-    // Every monitor is offered, including the source itself (a copy of the
-    // screen shown on the same screen). The source row is labelled.
-    let dst: Vec<usize> = (0..mons.len()).collect();
-
-    let hinst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
-    let tab = WS_TABSTOP.0;
-
-    let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    let mut r = RECT { left: 0, top: 0, right: 380, bottom: 182 };
-    let _ = AdjustWindowRect(&mut r, style, FALSE);
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-
-    let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut c_void);
-    let mut pr = RECT::default();
-    let _ = GetWindowRect(main, &mut pr);
-    let x = pr.left + ((pr.right - pr.left) - w) / 2;
-    let y = pr.top + ((pr.bottom - pr.top) - h) / 2;
-
-    let dlg = match CreateWindowExW(
-        WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
-        w!("ScreenMirrorDlg"),
-        w!("Open monitor"),
-        style,
-        x,
-        y,
-        w,
-        h,
-        main,
-        None,
-        hinst,
-        None,
-    ) {
-        Ok(h) => h,
-        Err(_) => return,
-    };
-
-    make_ctl(dlg, hinst, w!("STATIC"), &format!("Mirror: {}", mons[src].name), 0, (16, 14, 348, 18), 0);
-    make_ctl(dlg, hinst, w!("STATIC"), "Show on:", 0, (16, 44, 348, 18), 0);
-    let list = make_ctl(dlg, hinst, w!("COMBOBOX"), "", 0x3 | tab, (16, 64, 348, 200), ID_DLG_LIST);
-    let full = make_ctl(dlg, hinst, w!("BUTTON"), "Open fullscreen", 0x3 | tab, (16, 98, 348, 22), ID_DLG_FULL);
-    make_ctl(dlg, hinst, w!("BUTTON"), "Open", 0x1 | tab, (16, 130, 170, 30), ID_DLG_OPEN);
-    make_ctl(dlg, hinst, w!("BUTTON"), "Cancel", tab, (194, 130, 170, 30), ID_DLG_CANCEL);
-
-    for &i in &dst {
-        let mut label = mon_label(&mons[i]);
-        if i == src {
-            label.push_str(" (same monitor)");
-        }
-        let t = wide(&label);
-        SendMessageW(list, M_CB_ADDSTRING, WPARAM(0), LPARAM(t.as_ptr() as isize));
-    }
-    // Preselect the destination used last time, otherwise another monitor.
-    let last = LAST_OPEN.with(|l| l.borrow().clone());
-    let mut sel = dst.iter().position(|&i| i != src).unwrap_or(0);
-    let mut full_pref = false;
-    if let Some((gdi, was_full)) = last {
-        if let Some(p) = dst.iter().position(|&i| mons[i].gdi == gdi) {
-            sel = p;
-        }
-        full_pref = was_full;
-    }
-    SendMessageW(full, M_BM_SETCHECK, WPARAM(if full_pref { 1 } else { 0 }), LPARAM(0));
-    FULL_PREF.with(|p| p.set(full_pref));
-    SendMessageW(list, M_CB_SETCURSEL, WPARAM(sel), LPARAM(0));
-
-    OPEN_DLG.with(|d| {
-        *d.borrow_mut() = Some(OpenDlg { hwnd: dlg, list, full, src, dst });
-    });
-    sync_dialog_fullscreen();
-    let _ = EnableWindow(main, false);
-    let _ = ShowWindow(dlg, SW_SHOW);
-    let _ = SetForegroundWindow(dlg);
-}
-
-/// Enables the fullscreen tick only when the mirror goes to another monitor,
-/// and keeps it unchecked while the source monitor itself is selected.
-unsafe fn sync_dialog_fullscreen() {
-    let d = match OPEN_DLG.with(|d| d.borrow().clone()) {
-        Some(d) => d,
-        None => return,
-    };
-    let sel = SendMessageW(d.list, M_CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
-    let same = sel >= 0 && d.dst.get(sel as usize) == Some(&d.src);
-    if same {
-        SendMessageW(d.full, M_BM_SETCHECK, WPARAM(0), LPARAM(0));
-    } else {
-        let pref = FULL_PREF.with(|p| p.get());
-        SendMessageW(d.full, M_BM_SETCHECK, WPARAM(if pref { 1 } else { 0 }), LPARAM(0));
-    }
-    let _ = EnableWindow(d.full, !same);
-}
-
-unsafe fn close_open_dialog() {
-    let h = OPEN_DLG.with(|d| d.borrow().as_ref().map(|x| x.hwnd));
-    if let Some(h) = h {
-        let _ = DestroyWindow(h);
-    }
-}
-
-unsafe fn open_selected() {
-    let ui = match UI.with(|u| *u.borrow()) {
-        Some(u) => u,
-        None => return,
-    };
-    let (src, dst, fullscreen) = {
-        let d = match OPEN_DLG.with(|d| d.borrow().clone()) {
-            Some(d) => d,
-            None => return,
-        };
-        let sel = SendMessageW(d.list, M_CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
-        if sel < 0 || sel as usize >= d.dst.len() {
-            return;
-        }
-        let dst = d.dst[sel as usize];
-        // Fullscreen is not allowed on the same monitor: a fullscreen copy of a
-        // screen on top of itself is unusable.
-        let full = if dst == d.src {
-            false
-        } else {
-            SendMessageW(d.full, M_BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1
-        };
-        let gdi = MONS.with(|m| m.borrow()[dst].gdi.clone());
-        if dst != d.src {
-            FULL_PREF.with(|p| p.set(full));
-        }
-        // Keep the fullscreen preference when the source itself is selected.
-        let remembered_full = if dst == d.src { FULL_PREF.with(|p| p.get()) } else { full };
-        LAST_OPEN.with(|l| *l.borrow_mut() = Some((gdi, remembered_full)));
-        (d.src, dst, full)
-    };
-    close_open_dialog();
-    start_mirror(ui, src, dst, fullscreen);
-}
-
-unsafe fn start_mirror(ui: Ui, src: usize, dst: usize, fullscreen: bool) {
-    let mons = MONS.with(|m| m.borrow().clone());
-    if src >= mons.len() || dst >= mons.len() {
-        return;
-    }
-    let vsync = SendMessageW(ui.chk_vsync, M_BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1;
-    let shown_on = if src == dst {
-        format!("{} (same monitor)", mons[dst].name)
-    } else {
-        mons[dst].name.clone()
-    };
-
-    match Mirror::start(&mons[src], &mons[dst], vsync) {
-        Ok(mut m) => {
-            m.src_idx = src;
-            m.dst_idx = dst;
-            let hwnd = m.hwnd;
-            MIRROR.with(|c| *c.borrow_mut() = Some(m));
-            set_text(ui.btn_start, "Stop");
-            set_text(
-                ui.status,
-                &format!(
-                    "Mirroring {} on {}{}.\r\nPress F11 in the mirror window for fullscreen.",
-                    mons[src].name,
-                    shown_on,
-                    if fullscreen { " (fullscreen)" } else { "" }
-                ),
-            );
-            if fullscreen {
-                toggle_fullscreen(hwnd);
-            }
-            let _ = InvalidateRect(ui.panel, None, FALSE);
-        }
-        Err(e) => {
-            set_text(ui.status, &format!("Error: {}", e.message()));
-        }
-    }
-}
-
-// ------------------------------------------------------------------ tray icon
-
-fn tray_data(h: HWND) -> NOTIFYICONDATAW {
-    NOTIFYICONDATAW {
-        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: h,
-        uID: 1,
-        ..Default::default()
-    }
-}
-
-unsafe fn tray_add(h: HWND) {
-    let mut nid = tray_data(h);
-    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = HICON(APP_ICON.load(Ordering::Relaxed) as *mut c_void);
-    let tip: Vec<u16> = "Screen Mirror".encode_utf16().collect();
-    for (i, c) in tip.iter().take(nid.szTip.len().saturating_sub(1)).enumerate() {
-        nid.szTip[i] = *c;
-    }
-    if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
-        TRAY_VISIBLE.store(true, Ordering::Relaxed);
-    }
-}
-
-unsafe fn tray_remove(h: HWND) {
-    if !TRAY_VISIBLE.swap(false, Ordering::Relaxed) {
-        return;
-    }
-    let nid = tray_data(h);
-    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-}
-
-unsafe fn restore_from_tray(h: HWND) {
-    tray_remove(h);
-    let _ = ShowWindow(h, SW_SHOW);
-    let _ = ShowWindow(h, SW_RESTORE);
-    let _ = SetForegroundWindow(h);
-}
-
-unsafe fn tray_menu(h: HWND) {
-    let menu = match CreatePopupMenu() {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN as usize, w!("Open"));
-    let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT as usize, w!("Exit"));
-    let mut pt = POINT::default();
-    let _ = GetCursorPos(&mut pt);
-    // Required so the menu closes when clicking elsewhere.
-    let _ = SetForegroundWindow(h);
-    let _ = TrackPopupMenu(
-        menu,
-        TPM_RIGHTBUTTON | TPM_LEFTALIGN,
-        pt.x,
-        pt.y,
-        0,
-        h,
-        None,
-    );
-    let _ = DestroyMenu(menu);
-    let _ = PostMessageW(h, WM_NULL, WPARAM(0), LPARAM(0));
-}
-
-// ------------------------------------------------------------------ window procs
-
-unsafe extern "system" fn ctl_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_CREATE => {
-            MAIN_HWND.store(h.0 as isize, Ordering::Relaxed);
-            build_ui(h);
-            LRESULT(0)
-        }
-        WM_COMMAND => {
-            let id = (w.0 & 0xFFFF) as i32;
-            let code = ((w.0 >> 16) & 0xFFFF) as u32;
-            match id {
-                ID_START => toggle(),
-                ID_REFRESH => refresh_monitors(),
-                ID_TRAY_OPEN => restore_from_tray(h),
-                ID_TRAY_EXIT => {
-                    let _ = DestroyWindow(h);
-                }
-                // CBN_SELCHANGE = 1
-                ID_SRC if code == 1 => {
-                    if let Some(ui) = UI.with(|u| *u.borrow()) {
-                        let _ = InvalidateRect(ui.panel, None, FALSE);
+    fn load() -> Self {
+        let Some(path) = Self::path() else { return Self::default() };
+        let Ok(contents) = std::fs::read_to_string(path) else { return Self::default() };
+        let mut settings = Self::default();
+        for (key, value) in contents.lines().filter_map(|line| line.split_once('=')) {
+            match key {
+                "source" if !value.is_empty() => settings.source = Some(value.to_owned()),
+                "always_on_top" => settings.always_on_top = value != "off",
+                "scale" => settings.stretch = value == "stretch",
+                "window" => {
+                    let mut values = value.split(',').map(str::parse::<i32>);
+                    if let (Some(Ok(left)), Some(Ok(top)), Some(Ok(right)), Some(Ok(bottom)), None) =
+                        (values.next(), values.next(), values.next(), values.next(), values.next())
+                    {
+                        let bounds = RECT { left, top, right, bottom };
+                        settings.bounds = window_size(bounds).map(|_| bounds);
                     }
                 }
                 _ => {}
             }
+        }
+        settings
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(path) = Self::path() else { return Ok(()) };
+        let folder = path.parent().unwrap();
+        std::fs::create_dir_all(folder)?;
+        let source = self.source.as_deref().unwrap_or_default();
+        let top = if self.always_on_top { "on" } else { "off" };
+        let scale = if self.stretch { "stretch" } else { "fit" };
+        let mut contents = format!("source={source}\nalways_on_top={top}\nscale={scale}\n");
+        if let Some(rect) = self.bounds {
+            contents.push_str(&format!("window={},{},{},{}\n", rect.left, rect.top, rect.right, rect.bottom));
+        }
+        let temp = folder.join(format!("settings-{}.tmp", std::process::id()));
+        std::fs::write(&temp, contents)?;
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+struct Preview {
+    displays: Vec<Mon>,
+    capture: Option<Capture>,
+    settings: Settings,
+    check_placement_on_restore: bool,
+}
+
+thread_local! {
+    static PREVIEW: RefCell<Option<Preview>> = const { RefCell::new(None) };
+}
+
+unsafe fn refresh_menu(window: HWND) -> Result<()> {
+    let (displays, source, always_on_top, stretch) = PREVIEW.with(|preview| {
+        let preview = preview.borrow();
+        let preview = preview.as_ref().unwrap();
+        (preview.displays.clone(), preview.settings.source.clone(), preview.settings.always_on_top, preview.settings.stretch)
+    });
+    let menu = CreateMenu()?;
+    let display_menu = match CreatePopupMenu() {
+        Ok(menu) => menu,
+        Err(error) => {
+            let _ = DestroyMenu(menu);
+            return Err(error);
+        }
+    };
+    if let Err(error) = AppendMenuW(menu, MF_POPUP, display_menu.0 as usize, w!("&Display")) {
+        let _ = DestroyMenu(display_menu);
+        let _ = DestroyMenu(menu);
+        return Err(error);
+    }
+    let result = (|| -> Result<()> {
+        for (index, display) in displays.iter().enumerate() {
+            let label = wide(&mon_label(display).replace('&', "&&"));
+            let mut flags = MF_STRING;
+            if display.matches_source(source.as_deref()) {
+                flags |= MF_CHECKED;
+            }
+            AppendMenuW(display_menu, flags, ID_FIRST_DISPLAY + index, PCWSTR(label.as_ptr()))?;
+        }
+        let label = if always_on_top {
+            w!("Always on &Top: On")
+        } else {
+            w!("Always on &Top: Off")
+        };
+        AppendMenuW(menu, MF_STRING, ID_ALWAYS_ON_TOP, label)?;
+        let scaling = if stretch { w!("&Scale: Stretch") } else { w!("&Scale: Fit") };
+        AppendMenuW(menu, MF_STRING, ID_SCALING, scaling)?;
+        SetMenu(window, menu)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = DestroyMenu(menu);
+    }
+    result
+}
+
+unsafe fn replace_menu(window: HWND) {
+    let old_menu = GetMenu(window);
+    if refresh_menu(window).is_ok() && !old_menu.0.is_null() {
+        let _ = DestroyMenu(old_menu);
+    }
+}
+
+fn stop_capture() {
+    let capture = PREVIEW.with(|preview| {
+        preview.borrow_mut().as_mut().and_then(|preview| preview.capture.take())
+    });
+    drop(capture);
+}
+
+fn window_size(rect: RECT) -> Option<(i32, i32)> {
+    let width = rect.right.checked_sub(rect.left)?;
+    let height = rect.bottom.checked_sub(rect.top)?;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+fn window_on_display(rect: RECT, displays: &[Mon]) -> bool {
+    let Some((width, height)) = window_size(rect) else { return false };
+    displays.iter().any(|display| {
+        let work = display.work_area;
+        let visible_width = rect.right.min(work.right).saturating_sub(rect.left.max(work.left));
+        let visible_title_height = rect.top.saturating_add(32).min(work.bottom)
+            .saturating_sub(rect.top.max(work.top));
+        // Keep positions where the title bar remains reachable, including snapped windows.
+        visible_width >= width.min(100) && visible_title_height >= height.min(16)
+    })
+}
+
+fn window_placement(saved: Option<RECT>, displays: &[Mon], dpi: i32) -> Option<RECT> {
+    if let Some(saved) = saved.filter(|rect| window_on_display(*rect, displays)) {
+        return Some(saved);
+    }
+    let work = displays.iter().find(|display| display.primary)
+        .or_else(|| displays.first())?.work_area;
+    let (work_width, work_height) = window_size(work)?;
+    let (width, height) = saved.and_then(window_size).unwrap_or((360 * dpi / 96, 250 * dpi / 96));
+    let width = width.min(work_width);
+    let height = height.min(work_height);
+    let margin = 12 * dpi / 96;
+    let x = work.right - width - margin.min(work_width - width);
+    let y = work.bottom - height - margin.min(work_height - height);
+    Some(RECT { left: x, top: y, right: x + width, bottom: y + height })
+}
+
+unsafe fn remember_window_bounds(window: HWND) {
+    if IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
+        return;
+    }
+    let mut bounds = RECT::default();
+    if GetWindowRect(window, &mut bounds).is_err() || window_size(bounds).is_none() {
+        return;
+    }
+    let replacement = PREVIEW.with(|preview| {
+        let mut preview = preview.borrow_mut();
+        let preview = preview.as_mut()?;
+        let check_placement = std::mem::take(&mut preview.check_placement_on_restore);
+        preview.settings.bounds = Some(bounds);
+        if check_placement && !window_on_display(bounds, &preview.displays) {
+            window_placement(Some(bounds), &preview.displays, GetDpiForSystem().max(96) as i32)
+        } else {
+            None
+        }
+    });
+    if let Some(rect) = replacement {
+        let _ = SetWindowPos(window, None, rect.left, rect.top, rect.right - rect.left,
+            rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+fn image_rect(client: RECT, source: RECT, stretch: bool) -> RECT {
+    let width = i64::from(client.right.max(1));
+    let height = i64::from(client.bottom.max(1));
+    let source_width = (i64::from(source.right) - i64::from(source.left)).max(1);
+    let source_height = (i64::from(source.bottom) - i64::from(source.top)).max(1);
+    let (image_width, image_height) = if stretch {
+        (width, height)
+    } else if width * source_height <= height * source_width {
+        (width, (width * source_height / source_width).max(1))
+    } else {
+        ((height * source_width / source_height).max(1), height)
+    };
+    let left = (width - image_width) / 2;
+    let top = (height - image_height) / 2;
+    RECT {
+        left: left as i32,
+        top: top as i32,
+        right: (left + image_width) as i32,
+        bottom: (top + image_height) as i32,
+    }
+}
+
+unsafe fn update_capture(window: HWND) {
+    let Some((source, active, display_count, has_selection, stretch)) = PREVIEW.with(|preview| {
+        let preview = preview.borrow();
+        let preview = preview.as_ref()?;
+        let source = preview.displays.iter().find(|display| display.matches_source(preview.settings.source.as_deref()));
+        Some((source.cloned(), preview.capture.as_ref().map(|capture| capture.window),
+            preview.displays.len(), preview.settings.source.is_some(), preview.settings.stretch))
+    }) else {
+        return;
+    };
+
+    if IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
+        stop_capture();
+        return;
+    }
+
+    let Some(source) = source else {
+        stop_capture();
+        let title = if has_selection {
+            "DisplayPIP | Source display disconnected"
+        } else if display_count < 2 {
+            "DisplayPIP | Connect another display"
+        } else {
+            "DisplayPIP | Select a source display"
+        };
+        set_text(window, title);
+        return;
+    };
+
+    let mut window_rect = RECT::default();
+    let mut client = RECT::default();
+    if GetWindowRect(window, &mut window_rect).is_err() || GetClientRect(window, &mut client).is_err() {
+        return;
+    }
+    let bounds = source.rect;
+    let overlaps_source = window_rect.left < bounds.right && window_rect.right > bounds.left
+        && window_rect.top < bounds.bottom && window_rect.bottom > bounds.top;
+    if overlaps_source {
+        stop_capture();
+        set_text(window, "DisplayPIP | Move preview off source display");
+        return;
+    }
+
+    let rect = image_rect(client, bounds, stretch);
+    if let Some(child) = active {
+        let _ = SetWindowPos(child, None, rect.left, rect.top, rect.right - rect.left,
+            rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
+    match Capture::start(window, &source, rect) {
+        Ok(capture) => {
+            PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().capture = Some(capture));
+            set_text(window, "DisplayPIP");
+        }
+        Err(error) => set_text(window, &format!("DisplayPIP | Capture failed ({})", error.code())),
+    }
+}
+
+unsafe extern "system" fn video_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    DefWindowProcW(window, message, wparam, lparam)
+}
+
+unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_SIZE | WM_MOVE => {
+            remember_window_bounds(window);
+            update_capture(window);
             LRESULT(0)
         }
-        // Minimizing hides the window and leaves only the tray icon.
-        WM_SIZE => {
-            if w.0 as u32 == SIZE_MINIMIZED {
-                tray_add(h);
-                // Only hide if the icon is really in the tray, so the window can
-                // never get lost.
-                if TRAY_VISIBLE.load(Ordering::Relaxed) {
-                    let _ = ShowWindow(h, SW_HIDE);
+        WM_DISPLAYCHANGE => {
+            let initialized = PREVIEW.with(|preview| preview.borrow().is_some());
+            if initialized {
+                stop_capture();
+                let displays = monitors();
+                PREVIEW.with(|preview| {
+                    let mut preview = preview.borrow_mut();
+                    let preview = preview.as_mut().unwrap();
+                    preview.displays = displays;
+                    preview.check_placement_on_restore = true;
+                });
+                remember_window_bounds(window);
+                replace_menu(window);
+                update_capture(window);
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let id = wparam.0 & 0xffff;
+            if id == ID_ALWAYS_ON_TOP {
+                let enabled = PREVIEW.with(|preview| !preview.borrow().as_ref().unwrap().settings.always_on_top);
+                let position = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                if SetWindowPos(window, position, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok() {
+                    PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().settings.always_on_top = enabled);
+                    replace_menu(window);
+                }
+            } else if id == ID_SCALING {
+                PREVIEW.with(|preview| {
+                    let mut preview = preview.borrow_mut();
+                    let preview = preview.as_mut().unwrap();
+                    preview.settings.stretch = !preview.settings.stretch;
+                });
+                replace_menu(window);
+                update_capture(window);
+            } else if id >= ID_FIRST_DISPLAY {
+                let changed = PREVIEW.with(|preview| {
+                    let mut preview = preview.borrow_mut();
+                    let preview = preview.as_mut().unwrap();
+                    let Some(display) = preview.displays.get(id - ID_FIRST_DISPLAY) else { return false };
+                    if display.matches_source(preview.settings.source.as_deref()) {
+                        return false;
+                    }
+                    preview.settings.source = Some(display.source_id().to_owned());
+                    true
+                });
+                if changed {
+                    stop_capture();
+                    replace_menu(window);
+                    update_capture(window);
                 }
             }
             LRESULT(0)
         }
-        WM_TRAY => {
-            match (l.0 & 0xFFFF) as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => restore_from_tray(h),
-                WM_RBUTTONUP => tray_menu(h),
-                _ => {}
-            }
-            LRESULT(0)
-        }
-        WM_MIRROR_CLOSED => {
-            let cur = MIRROR.with(|c| c.borrow().as_ref().map(|m| m.hwnd.0 as isize));
-            if cur == Some(l.0) {
-                stop();
-            }
+        WM_DPICHANGED => {
+            let rect = &*(lparam.0 as *const RECT);
+            let _ = SetWindowPos(window, None, rect.left, rect.top, rect.right - rect.left,
+                rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
             LRESULT(0)
         }
         WM_DESTROY => {
-            tray_remove(h);
-            stop();
+            PREVIEW.with(|preview| {
+                if let Some(preview) = preview.borrow().as_ref() {
+                    if let Err(error) = preview.settings.save() {
+                        eprintln!("Could not save DisplayPIP settings: {error}");
+                    }
+                }
+            });
+            stop_capture();
             PostQuitMessage(0);
             LRESULT(0)
         }
-        _ => DefWindowProcW(h, m, w, l),
+        _ => DefWindowProcW(window, message, wparam, lparam),
     }
 }
-
-unsafe extern "system" fn dialog_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_COMMAND => {
-            let id = (w.0 & 0xFFFF) as i32;
-            let code = ((w.0 >> 16) & 0xFFFF) as u32;
-            // IsDialogMessageW sends IDOK (1) for Enter and IDCANCEL (2) for Esc.
-            match id {
-                ID_DLG_OPEN | 1 => open_selected(),
-                ID_DLG_CANCEL | 2 => close_open_dialog(),
-                // CBN_SELCHANGE = 1: keep fullscreen in sync with the monitor.
-                ID_DLG_LIST if code == 1 => sync_dialog_fullscreen(),
-                // BN_CLICKED = 0: remember the tick for the next monitor.
-                ID_DLG_FULL if code == 0 => {
-                    let on = SendMessageW(
-                        HWND(l.0 as *mut c_void),
-                        M_BM_GETCHECK,
-                        WPARAM(0),
-                        LPARAM(0),
-                    )
-                    .0 == 1;
-                    FULL_PREF.with(|p| p.set(on));
-                }
-                _ => {}
-            }
-            LRESULT(0)
-        }
-        WM_CLOSE => {
-            close_open_dialog();
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            OPEN_DLG.with(|d| {
-                d.borrow_mut().take();
-            });
-            let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut c_void);
-            let _ = EnableWindow(main, true);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, m, w, l),
-    }
-}
-
-unsafe extern "system" fn mirror_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_DESTROY => {
-            let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut c_void);
-            let _ = PostMessageW(main, WM_MIRROR_CLOSED, WPARAM(0), LPARAM(h.0 as isize));
-            LRESULT(0)
-        }
-        WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let vk = w.0 as u16;
-            if vk == VK_F11_KEY {
-                toggle_fullscreen(h);
-                LRESULT(0)
-            } else if vk == VK_ESCAPE_KEY {
-                let full = MIRROR.with(|c| c.borrow().as_ref().map(|m| m.fullscreen).unwrap_or(false));
-                if full {
-                    toggle_fullscreen(h);
-                }
-                LRESULT(0)
-            } else {
-                DefWindowProcW(h, m, w, l)
-            }
-        }
-        // The cursor is only hidden in fullscreen; in floating mode it is needed
-        // to move and resize the window.
-        WM_SETCURSOR => {
-            let full = MIRROR.with(|c| c.borrow().as_ref().map(|m| m.fullscreen).unwrap_or(false));
-            if full {
-                SetCursor(None);
-                LRESULT(1)
-            } else {
-                DefWindowProcW(h, m, w, l)
-            }
-        }
-        _ => DefWindowProcW(h, m, w, l),
-    }
-}
-
-// ------------------------------------------------------------------ monitor panel
-
-/// Scales the real monitor arrangement into the (w x h) area of the panel.
-fn layout(mons: &[Mon], w: i32, h: i32) -> Vec<RECT> {
-    if mons.is_empty() {
-        return Vec::new();
-    }
-    let minx = mons.iter().map(|m| m.rect.left).min().unwrap();
-    let miny = mons.iter().map(|m| m.rect.top).min().unwrap();
-    let maxx = mons.iter().map(|m| m.rect.right).max().unwrap();
-    let maxy = mons.iter().map(|m| m.rect.bottom).max().unwrap();
-    let bw = (maxx - minx).max(1) as f64;
-    let bh = (maxy - miny).max(1) as f64;
-    let pad = 10.0;
-    let sc = ((w as f64 - 2.0 * pad) / bw).min((h as f64 - 2.0 * pad) / bh);
-    let ox = (w as f64 - bw * sc) / 2.0;
-    let oy = (h as f64 - bh * sc) / 2.0;
-    mons.iter()
-        .map(|m| RECT {
-            left: (ox + (m.rect.left - minx) as f64 * sc) as i32,
-            top: (oy + (m.rect.top - miny) as f64 * sc) as i32,
-            right: (ox + (m.rect.right - minx) as f64 * sc) as i32,
-            bottom: (oy + (m.rect.bottom - miny) as f64 * sc) as i32,
-        })
-        .collect()
-}
-
-unsafe fn paint_panel(h: HWND) {
-    let mut ps = PAINTSTRUCT::default();
-    let hdc = BeginPaint(h, &mut ps);
-
-    let mut rc = RECT::default();
-    let _ = GetClientRect(h, &mut rc);
-
-    // Colors in 0x00BBGGRR format
-    let bg = CreateSolidBrush(COLORREF(0x0028_2420));
-    FillRect(hdc, &rc, bg);
-    let _ = DeleteObject(HGDIOBJ(bg.0));
-
-    let mons = MONS.with(|m| m.borrow().clone());
-    let rects = layout(&mons, rc.right, rc.bottom);
-
-    // Source: the running mirror, otherwise the drop-down selection.
-    let src_idx = MIRROR.with(|c| c.borrow().as_ref().map(|m| m.src_idx as i32)).unwrap_or_else(|| {
-        UI.with(|u| match *u.borrow() {
-            Some(ui) => SendMessageW(ui.cb_src, M_CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32,
-            None => -1,
-        })
-    });
-
-    // The mirror is shown wherever its window is right now: it can be dragged.
-    let dst_idx = MIRROR.with(|c| {
-        c.borrow().as_ref().and_then(|m| {
-            let mon = MonitorFromWindow(m.hwnd, MONITOR_DEFAULTTONEAREST);
-            MONS.with(|ms| ms.borrow().iter().position(|x| x.h == mon).map(|p| p as i32))
-        })
-    });
-
-    let font = GetStockObject(DEFAULT_GUI_FONT);
-    let old_font = SelectObject(hdc, font);
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-
-    let border = CreateSolidBrush(COLORREF(0x00C8_C8C8));
-    for (i, m) in mons.iter().enumerate() {
-        let mut r = rects[i];
-        r.left += 1;
-        r.top += 1;
-        r.right -= 1;
-        r.bottom -= 1;
-
-        let i = i as i32;
-        let (color, tag) = if i == src_idx && Some(i) == dst_idx {
-            (0x0000_80F0, "\r\n[SOURCE and MIRROR]")
-        } else if i == src_idx {
-            (0x00F6_7834, "\r\n[SOURCE]")
-        } else if Some(i) == dst_idx {
-            (0x0043_A02E, "\r\n[MIRROR]")
-        } else {
-            (0x0050_4A44, "")
-        };
-        let fill = CreateSolidBrush(COLORREF(color));
-        FillRect(hdc, &r, fill);
-        let _ = DeleteObject(HGDIOBJ(fill.0));
-        FrameRect(hdc, &r, border);
-
-        let text = format!(
-            "{}\r\n{}x{}{}{}",
-            m.name,
-            m.rect.right - m.rect.left,
-            m.rect.bottom - m.rect.top,
-            if m.primary { " (primary)" } else { "" },
-            tag
-        );
-        let mut buf: Vec<u16> = text.encode_utf16().collect();
-        let mut inner = RECT {
-            left: r.left + 4,
-            top: r.top + 4,
-            right: r.right - 4,
-            bottom: r.bottom - 4,
-        };
-        let fmt = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
-        // Vertical centering: measure the text height first.
-        let mut calc = inner;
-        DrawTextW(hdc, &mut buf, &mut calc, fmt | DT_CALCRECT);
-        let free = (inner.bottom - inner.top) - (calc.bottom - calc.top);
-        if free > 0 {
-            inner.top += free / 2;
-        }
-        DrawTextW(hdc, &mut buf, &mut inner, fmt);
-    }
-    let _ = DeleteObject(HGDIOBJ(border.0));
-    SelectObject(hdc, old_font);
-
-    let _ = EndPaint(h, &ps);
-}
-
-unsafe fn panel_click(h: HWND, l: LPARAM) {
-    if MIRROR.with(|c| c.borrow().is_some()) {
-        return; // the selection cannot change while mirroring
-    }
-    let ui = match UI.with(|u| *u.borrow()) {
-        Some(u) => u,
-        None => return,
-    };
-    let x = (l.0 & 0xFFFF) as u16 as i16 as i32;
-    let y = ((l.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
-
-    let mut rc = RECT::default();
-    let _ = GetClientRect(h, &mut rc);
-    let mons = MONS.with(|m| m.borrow().clone());
-    let rects = layout(&mons, rc.right, rc.bottom);
-
-    if let Some(i) = rects
-        .iter()
-        .position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
-    {
-        SendMessageW(ui.cb_src, M_CB_SETCURSEL, WPARAM(i), LPARAM(0));
-        let _ = InvalidateRect(h, None, FALSE);
-    }
-}
-
-unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            paint_panel(h);
-            LRESULT(0)
-        }
-        WM_LBUTTONDOWN => {
-            panel_click(h, l);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, m, w, l),
-    }
-}
-
-// ------------------------------------------------------------------ main
 
 fn main() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         RoInitialize(RO_INIT_MULTITHREADED)?;
-
-        let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
-
-        // Icon embedded by build.rs (resource with ID 1)
-        let icon = LoadIconW(hinst, PCWSTR(1usize as *const u16)).unwrap_or_default();
-        APP_ICON.store(icon.0 as isize, Ordering::Relaxed);
-
-        // Control window class
-        let wc = WNDCLASSEXW {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let icon = LoadIconW(instance, PCWSTR(1usize as *const u16)).unwrap_or_default();
+        // The compositor can expose the video surface's background during resize.
+        // Use the same black background as the parent so it matches the Fit bars.
+        let black = HBRUSH(GetStockObject(BLACK_BRUSH).0);
+        let video_class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(ctl_proc),
-            hInstance: hinst,
+            lpfnWndProc: Some(video_proc),
+            hInstance: instance,
+            lpszClassName: w!("DisplayPIPVideo"),
+            hbrBackground: black,
+            ..Default::default()
+        };
+        if RegisterClassExW(&video_class) == 0 {
+            return Err(Error::from_win32());
+        }
+        let window_class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(preview_proc),
+            hInstance: instance,
             hIcon: icon,
             hIconSm: icon,
-            lpszClassName: w!("ScreenMirrorCtl"),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void),
+            lpszClassName: w!("DisplayPIP"),
+            hbrBackground: black,
             ..Default::default()
         };
-        RegisterClassExW(&wc);
+        if RegisterClassExW(&window_class) == 0 {
+            return Err(Error::from_win32());
+        }
 
-        // Mirror window class (black background)
-        let black = GetStockObject(BLACK_BRUSH);
-        let wc2 = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(mirror_proc),
-            hInstance: hinst,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("ScreenMirrorWnd"),
-            hbrBackground: HBRUSH(black.0),
-            ..Default::default()
+        let displays = monitors();
+        let mut settings = Settings::load();
+        if settings.source.is_none() && displays.len() == 2 {
+            settings.source = displays.iter().find(|display| !display.primary)
+                .map(|display| display.source_id().to_owned());
+        }
+        let dpi = GetDpiForSystem().max(96) as i32;
+        let placement = window_placement(settings.bounds, &displays, dpi);
+        let (x, y, width, height) = placement.and_then(|rect| {
+            window_size(rect).map(|(width, height)| (rect.left, rect.top, width, height))
+        }).unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT, 360 * dpi / 96, 250 * dpi / 96));
+        let extended_style = if settings.always_on_top {
+            WS_EX_APPWINDOW | WS_EX_TOPMOST
+        } else {
+            WS_EX_APPWINDOW
         };
-        RegisterClassExW(&wc2);
-
-        // Class of the panel that draws the monitors
-        let wc3 = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(panel_proc),
-            hInstance: hinst,
-            lpszClassName: w!("ScreenMirrorPanel"),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc3);
-
-        // Class of the "Open monitor" dialog
-        let wc4 = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(dialog_proc),
-            hInstance: hinst,
-            hIcon: icon,
-            hIconSm: icon,
-            lpszClassName: w!("ScreenMirrorDlg"),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc4);
-
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut r = RECT { left: 0, top: 0, right: 360, bottom: 392 };
-        let _ = AdjustWindowRect(&mut r, style, FALSE);
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("ScreenMirrorCtl"),
-            w!("Screen Mirror"),
-            style | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            r.right - r.left,
-            r.bottom - r.top,
-            None,
-            None,
-            hinst,
-            None,
+        let window = CreateWindowExW(
+            extended_style,
+            w!("DisplayPIP"),
+            w!("DisplayPIP"),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+            x, y, width, height, None, None, instance, None,
         )?;
+        PREVIEW.with(|preview| {
+            *preview.borrow_mut() = Some(Preview {
+                displays, capture: None, settings, check_placement_on_restore: false,
+            });
+        });
+        refresh_menu(window)?;
+        let _ = ShowWindow(window, SW_SHOW);
+        remember_window_bounds(window);
+        update_capture(window);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Let the dialog handle Tab, Enter and Esc like a real dialog.
-            let dlg = OPEN_DLG.with(|d| d.borrow().as_ref().map(|x| x.hwnd));
-            let handled = match dlg {
-                Some(h) => IsDialogMessageW(h, &msg).as_bool(),
-                None => false,
-            };
-            if !handled {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+        let mut message = MSG::default();
+        loop {
+            match GetMessageW(&mut message, None, 0, 0).0 {
+                -1 => return Err(Error::from_win32()),
+                0 => break,
+                _ => {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
             }
         }
     }
