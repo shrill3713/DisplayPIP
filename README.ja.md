@@ -1,14 +1,14 @@
-# DisplayPIP v0.6.0 プレビュー
+# DisplayPIP
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
 <img src="assets/icon.png" alt="DisplayPIP" width="128">
 
-別のディスプレイをサイズ変更可能な閲覧専用ウィンドウに表示する、軽量な Windows アプリです。DisplayPIP 初のプレビューリリースで、一部の検証は未完了です。
+別のディスプレイをサイズ変更可能な閲覧専用ウィンドウに表示する、軽量な Windows アプリです。
 
 ## 動作環境とダウンロード
 
-Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設定に表示される 2 台以上のディスプレイが必要です。Windows 10 は本リリースでは未検証です。Intel/AMD PC は **x64**、Windows on Arm は **ARM64** を選んでください。実行に Rust は不要です。
+Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設定に表示される 2 台以上のディスプレイが必要です。Windows 10 は未検証です。Intel/AMD PC は **x64**、Windows on Arm は **ARM64** を選んでください。実行に Rust は不要です。
 
 ## 使い方と操作
 
@@ -19,13 +19,11 @@ Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設
 5. **F11** で全画面を切り替え、**Esc** で解除します。フレームレスでは左ドラッグで移動、端のドラッグでサイズ変更、映像や黒帯の右クリックですべての操作とウィンドウ枠の復元が可能です。
 6. 「言語」から English、简体中文、繁體中文、日本語、한국어、Русский を選べます。変更は即時反映され、保存されます。
 
-## 動作・制限・検証状況
+## 動作・制限
 
 - プレビューをソース画面に重ねないでください。再帰表示を防ぐため、重なるとキャプチャを停止します。ソース切断時もウィンドウは開いたままで、同じソースの再接続時に再開します。手動の一時停止は「再生」まで維持されます。
 - プレビューから元の画面を操作することはできません。保護されたコンテンツや排他的全画面アプリは黒く表示される場合があります。ウィンドウ表示やボーダーレス表示を試してください。
 - アプリの描画上限は 30 fps です。Windows のキャプチャ API はそれ以上の頻度でフレームを渡す場合があります。遅延、FPS、CPU、GPU、メモリ使用量の保証はありません。
-- 以前のビルドでは Windows ARM64 および Intel x64 のネイティブ環境でライブ表示とタスクバーからの復元を確認済みです。v0.6.0 の両パッケージはビルド、アーキテクチャ、バージョン、埋め込みアイコン、アーカイブの確認を通過しました。Windows 11 ARM64 で両実行ファイルのウィンドウが応答することを確認しました（x64 はエミュレーション）。保存済みソースが未接続のため、新ビルドのライブキャプチャは未検証です。記録は [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) を参照してください。
-- プレビューを置いた画面の取り外し後の復元、混在 DPI/縦向き画面、一時停止中のサイズ変更・再接続、表示モード変更後の保存位置、直接的なフレームレート測定は未検証です。
 
 ## 設定と削除
 
@@ -33,7 +31,7 @@ Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設
 
 ## 謝辞とライセンス
 
-DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。本リリースでは上流のアイコンを DisplayPIP の新しい透明な重なり合う画面のアイコンに置き換えています。翻訳による説明はライセンス原文に代わるものではありません。
+DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。DisplayPIP は透明な重なり合う画面のアイコンを使用しています。翻訳による説明はライセンス原文に代わるものではありません。
 
 ## トラブル対処と報告
 
@@ -50,8 +48,12 @@ MSVC 版 Rust と、Windows SDK および ARM64/x64 対応を含む Visual Studi
 .\tools\build-windows.ps1 -Architecture x64
 ```
 
-`dist\windows\DisplayPIP-v0.6.0-arm64.zip` · `dist\windows\DisplayPIP-v0.6.0-x64.zip` · `dist\windows\SHA256SUMS.txt`
+`VERSION` はビルドするバージョン番号に置き換えてください。
+
+`dist\windows\DisplayPIP-vVERSION-arm64.zip` · `dist\windows\DisplayPIP-vVERSION-x64.zip` · `dist\windows\SHA256SUMS.txt`
 
 ## ダウンロードの検証
 
-`Get-FileHash .\DisplayPIP-v0.6.0-x64.zip -Algorithm SHA256` を実行し（ARM64 の場合はファイル名を変更）、`SHA256SUMS.txt` の該当行と比較してください。
+`Get-FileHash .\DisplayPIP-vVERSION-x64.zip -Algorithm SHA256` を実行し（ARM64 の場合はファイル名を変更）、`SHA256SUMS.txt` の該当行と比較してください。
+
+`VERSION` はダウンロードしたリリースのバージョン番号に置き換えてください。
