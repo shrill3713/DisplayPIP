@@ -12,6 +12,14 @@ $targets = @{
     arm64 = @{ Triple = 'aarch64-pc-windows-msvc'; Machine = 0xAA64 }
     x64   = @{ Triple = 'x86_64-pc-windows-msvc'; Machine = 0x8664 }
 }
+$versionMatch = [regex]::Match((Get-Content -LiteralPath $manifest -Raw), '(?m)^version\s*=\s*"([^"]+)"')
+if (-not $versionMatch.Success) { throw 'Package version missing from Cargo.toml.' }
+$version = $versionMatch.Groups[1].Value
+$documents = @('README.md', 'README.zh-CN.md', 'README.ja.md', 'README.ko.md', 'README.ru.md',
+    'LICENSE', 'THIRD-PARTY-NOTICES.md', 'RELEASE-CHECKLIST.md')
+foreach ($document in $documents) {
+    if (-not (Test-Path -LiteralPath (Join-Path $project $document))) { throw "Missing release document: $document" }
+}
 $selected = if ($Architecture -eq 'both') { 'arm64', 'x64' } else { $Architecture }
 
 function Test-PortableExecutable([string]$Executable, [int]$Machine) {
@@ -75,6 +83,10 @@ try {
             }
             $exe = Join-Path $targetDir "$($target.Triple)\release\screen-mirror.exe"
             Test-PortableExecutable $exe $target.Machine
+            $info = (Get-Item -LiteralPath $exe).VersionInfo
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
+                throw "Executable version mismatch for $name."
+            }
             $built[$name] = $exe
         }
     } finally {
@@ -85,9 +97,47 @@ try {
 }
 
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination $outputDir -Force
+foreach ($document in $documents) {
+    Copy-Item -LiteralPath (Join-Path $project $document) -Destination $outputDir -Force
+}
+$archives = @()
 foreach ($name in $selected) {
     $destination = Join-Path $outputDir "DisplayPIP-$name.exe"
     Copy-Item -LiteralPath $built[$name] -Destination $destination -Force
-    Write-Host "Verified $name build: $destination"
+    $staging = Join-Path $outputDir ".package-$name"
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    New-Item -ItemType Directory -Path (Join-Path $staging 'assets') -Force | Out-Null
+    try {
+        Copy-Item -LiteralPath $destination -Destination $staging
+        foreach ($document in $documents) {
+            Copy-Item -LiteralPath (Join-Path $project $document) -Destination $staging
+        }
+        Copy-Item -LiteralPath (Join-Path $project 'assets\icon.png') -Destination (Join-Path $staging 'assets')
+        $archive = Join-Path $outputDir "DisplayPIP-v$version-$name.zip"
+        # Use portable forward-slash ZIP paths, including on Windows PowerShell 5.1.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $stream = [IO.File]::Open($archive, [IO.FileMode]::Create)
+        $zip = $null
+        try {
+            $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
+            foreach ($file in Get-ChildItem -LiteralPath $staging -Recurse -File) {
+                $entry = $file.FullName.Substring($staging.Length + 1).Replace('\', '/')
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry,
+                    [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+        } finally {
+            if ($zip) { $zip.Dispose() }
+            $stream.Dispose()
+        }
+        $archives += $archive
+        Write-Host "Verified $name build and package: $archive"
+    } finally {
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
 }
+# Only list archives produced by this invocation; never accidentally include stale builds.
+$hashes = foreach ($archive in $archives) {
+    $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $([IO.Path]::GetFileName($archive))"
+}
+$hashes | Set-Content -LiteralPath (Join-Path $outputDir 'SHA256SUMS.txt') -Encoding ASCII
