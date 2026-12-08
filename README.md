@@ -1,122 +1,57 @@
-# Screen Mirror
+# DisplayPIP v0.6.0 Preview
 
-A small Windows tool that mirrors one monitor onto another, written in Rust.
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
-Windows' built-in "Duplicate these displays" mode forces both screens to share a
-resolution, which gets in the way if you use custom resolutions (for example a
-stretched 4:3 resolution for Counter-Strike) on your main monitor. Screen Mirror
-leaves the source monitor alone and simply shows a live copy of it, scaled to fit,
-on the monitor of your choice (a TV, a second screen, a capture device, etc.).
+<img src="assets/icon.png" alt="DisplayPIP" width="128">
 
-## Features
+A lightweight Windows app that shows another display in a resizable, view-only preview window. This is the first DisplayPIP preview release; some planned validation remains incomplete.
 
-- Mirrors any monitor to any other monitor, each with its own resolution
-- Keeps working when the source resolution changes while it is running
-- Real monitor names (read from the display's EDID) instead of "Display 2"
-- Visual layout panel that draws your monitors in their real arrangement:
-  left click a monitor to pick the one to mirror
-- The **Open monitor** dialog asks where to show the copy and whether it should
-  start fullscreen, remembering both choices for the next time. The source
-  monitor itself can be picked too, which shows a windowed copy of that screen
-- Optional VSync
-- The mirror opens as a floating window on the chosen monitor; press
-  **F11** to make it fullscreen and **Esc** to go back
-- Starting the mirror never takes focus, so it won't pull you out of a game
-- Minimizing the window sends it to the system tray; the mirror keeps running
-- GPU-only pipeline (no CPU copies), no console window, a single small executable
+## Requirements and downloads
 
-## How it works
+Windows 11, a Direct3D 11-capable GPU, and at least two displays visible in Windows Display Settings. Windows 10 is not validated for this release. Choose **x64** for Intel/AMD Windows PCs or **ARM64** for Windows on Arm. No Rust installation is needed to run the app.
 
-1. The source monitor is captured with the
-   [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/screen-capture)
-   API, which delivers frames as Direct3D 11 textures.
-2. Each frame is copied on the GPU into the back buffer of a flip-model DXGI
-   swap chain attached to a window on the destination monitor.
-3. The swap chain uses `DXGI_SCALING_STRETCH`, so the desktop compositor scales
-   the image to the destination window, both in the small floating window and in
-   fullscreen (F11).
+## Quick start and controls
 
-It talks to Windows through the [`windows`](https://crates.io/crates/windows)
-crate and uses plain Win32 controls for the interface, so there are no other
-dependencies.
+1. Download the matching ZIP from [GitHub Releases](https://github.com/shrill3713/DisplayPIP/releases), extract all files, and run `DisplayPIP-x64.exe` or `DisplayPIP-arm64.exe`. No installer is required.
+2. With two displays, first launch selects the non-primary display. With more displays, select a source from **Display**. With only one display, connect another.
+3. Use **View** for Always on Top, Fit/Stretch, Maximize/Restore, Full Screen, and Frameless. Fit preserves proportions with black bars; Stretch fills the window.
+4. Use **Pause/Play** to freeze the last available frame or resume. Minimizing suspends live capture; restoring resumes unless manually paused.
+5. Press **F11** to toggle fullscreen; **Esc** exits it. In frameless mode, left-drag to move, drag edges to resize, and right-click the image or black bars for all actions, including Show Window Frame.
+6. Choose a language from **Language**: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, or Russian. Changes apply immediately and the selection is saved.
 
-## Requirements
+## Behavior, limitations, and validation
 
-- Windows 10 version 1903 or later (Windows 11 recommended, see notes below)
-- A GPU with Direct3D 11 support
-- [Rust](https://rustup.rs/) with the MSVC toolchain (`x86_64-pc-windows-msvc`)
-  to build from source
+- Keep the preview off the source display: overlap pauses capture to avoid recursive mirroring. If the selected source disconnects, the window stays open and resumes when that source returns. Manual Pause remains in effect until Play.
+- The preview cannot control the mirrored content. Protected content or exclusive fullscreen applications may appear black; try windowed or borderless mode.
+- Presentation is capped at 30 fps; the Windows capture API may deliver frames more frequently. No latency, FPS, CPU, GPU, or memory guarantee is made.
+- Earlier builds passed native Windows ARM64 and Intel x64 live-mirroring/taskbar-restore checks. For v0.6.0, both packages passed build, architecture, version, embedded-icon, and archive checks. Both executables opened responsive windows in Windows 11 ARM64 (x64 under emulation); the saved source was disconnected, so fresh live-capture testing remains outstanding. See [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md).
+- Remaining checks include recovery when the display holding the preview is removed, mixed-DPI/portrait layouts, paused resize/reconnect, saved bounds after window-mode changes, and direct frame-rate measurement.
 
-## Build and run
+## Settings and removal
+
+Source, normal window bounds, scaling, Always on Top, and language are saved in `%LOCALAPPDATA%\DisplayPIP\settings.ini`. To reset, close DisplayPIP and delete that file. To remove the app, delete the extracted folder; optionally delete `%LOCALAPPDATA%\DisplayPIP`. “Portable” describes distribution without an installer; settings are stored per user.
+
+## Acknowledgments and license
+
+DisplayPIP is derived from [ScreenMirror v0.5.0 by Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), baseline commit `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Thank you for the original Windows Graphics Capture / Direct3D 11 implementation. The original MIT copyright and license are preserved in [LICENSE](LICENSE). Thanks also to the Rust, windows-rs, winresource, and transitive dependency contributors; exact versions and supplied license texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). This release uses DisplayPIP’s new transparent layered-screen icon, replacing the upstream icon.
+
+## Troubleshooting and feedback
+
+For a black or stopped preview, check the selected source, Pause state, overlap, and any status/error code in the title or context menu. Report problems in [Issues](https://github.com/shrill3713/DisplayPIP/issues) with the app version, Windows version, CPU architecture, display arrangement/scaling, reproduction steps, and error code. Do not include private screen content.
+
+## Build from source
+
+Install Rust with the MSVC toolchain and Visual Studio C++ build tools, including the Windows SDK and ARM64/x64 targets. In a matching Visual Studio developer shell, run:
 
 ```powershell
-git clone https://github.com/Ryu2O77/ScreenMirror.git
-cd ScreenMirror
-cargo run --release
+.\tools\build-windows.ps1
+# ARM64 only / x64 only:
+.\tools\build-windows.ps1 -Architecture arm64
+.\tools\build-windows.ps1 -Architecture x64
 ```
 
-The optimized executable ends up in `target\release\screen-mirror.exe`.
+`dist\windows\DisplayPIP-v0.6.0-arm64.zip` · `dist\windows\DisplayPIP-v0.6.0-x64.zip` · `dist\windows\SHA256SUMS.txt`
 
-## Usage
+## Verify your download
 
-1. Start the program. The panel at the top shows your monitors as they are
-   arranged in Windows.
-2. Select the monitor you want to copy, either with the drop-down list or with a
-   **left click** on the panel (it turns blue and is tagged `[SOURCE]`).
-3. Optionally tick **VSync** to avoid tearing at the cost of a little latency.
-4. Press **Open monitor...**. A small dialog asks **Show on** (which monitor
-   displays the copy; the source monitor is listed as `(same monitor)` if you
-   want a copy on the same screen, in which case **Open fullscreen** is disabled)
-   and **Open fullscreen**. The `[MIRROR]` tag in the panel follows the window,
-   even while you drag it to another monitor.
-5. Press **Open**. A floating window appears on the chosen monitor showing a live
-   copy of the source. Press **F11** on it to go fullscreen and **Esc** to return
-   to the floating window.
-6. Press **Stop** to close the mirror. Use **Refresh monitors** if you connect a
-   display or change a resolution while the program is open.
-7. **Minimizing** the window hides it to the system tray and the mirror keeps
-   running. Click the tray icon to bring the window back, or right click it for
-   **Open** and **Exit**. On Windows 11 the icon may live in the hidden-icons
-   overflow until you pin it.
-
-While the mirror is running, the selection is locked; stop it first to change it.
-
-## Notes and limitations
-
-- **Aspect ratio:** the image is stretched to fill the destination monitor. If
-  the source uses a stretched resolution, the destination will show it stretched
-  as well. Letterboxing is not implemented yet.
-- **Yellow border:** on Windows 10 the capture API draws a yellow border around
-  the captured monitor. Windows 11 allows it to be turned off, and the program
-  requests that automatically.
-- **Exclusive fullscreen:** games running in true exclusive fullscreen may show
-  up black in the capture. Borderless or windowed fullscreen modes work.
-- **Keyboard:** **F11** and **Esc** act on the mirror window, so click it once if
-  it does not have focus. Start it with the mouse in the control window and the
-  mirror will not steal focus from your game.
-- **Tray:** with the window minimized the app only lives in the system tray.
-  If the icon is not visible, check the hidden-icons overflow next to the clock.
-- **Performance:** capturing costs some GPU time. If you are sensitive to it,
-  compare your frame rate with and without the program running.
-- **Latency:** VSync is off by default for the lowest latency; the copy is
-  performed on the GPU, but a frame or so of delay is normal for any
-  capture-based approach.
-- **Windows 10 look:** the interface uses classic Win32 controls without a
-  visual-styles manifest, so it looks like an older Windows app.
-
-## Project layout
-
-```
-Cargo.toml         Package manifest and the `windows` crate features
-build.rs           Embeds the application icon and version info into the .exe
-assets/icon.ico    Application icon used by build.rs
-src/main.rs        Capture engine, window procedures and GUI
-```
-
-## Contributing
-
-Issues and pull requests are welcome.
-
-## License
-
-Released under the [MIT License](LICENSE).
+Run `Get-FileHash .\DisplayPIP-v0.6.0-x64.zip -Algorithm SHA256` (or use the ARM64 filename) and compare the result with the matching line in `SHA256SUMS.txt`.
