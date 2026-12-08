@@ -406,6 +406,9 @@ const ID_SCALING: usize = 2;
 const ID_PLAY_PAUSE: usize = 3;
 const ID_MAXIMIZE_RESTORE: usize = 4;
 const ID_FULL_SCREEN: usize = 5;
+const ID_FRAMELESS: usize = 6;
+const ID_MINIMIZE: usize = 7;
+const ID_CLOSE: usize = 8;
 const ID_FIRST_LANGUAGE: usize = 10;
 const ID_FIRST_DISPLAY: usize = 100;
 
@@ -487,6 +490,7 @@ struct Preview {
     full_screen: Option<FullScreen>,
     changing_window_mode: bool,
     status: PreviewStatus,
+    frameless: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -565,17 +569,21 @@ unsafe fn append_submenu(menu: HMENU, label: &str) -> Result<HMENU> {
     Ok(submenu)
 }
 
-unsafe fn refresh_menu(window: HWND) -> Result<()> {
-    let (displays, source, always_on_top, stretch, paused, language) = PREVIEW.with(|preview| {
+unsafe fn build_menu(context: bool) -> Result<HMENU> {
+    let (displays, source, always_on_top, stretch, paused, language, frameless, status) = PREVIEW.with(|preview| {
         let preview = preview.borrow();
         let preview = preview.as_ref().unwrap();
         (preview.displays.clone(), preview.settings.source.clone(),
             preview.settings.always_on_top, preview.settings.stretch, preview.paused,
-            preview.settings.language)
+            preview.settings.language, preview.frameless, preview.status)
     });
     let strings = language.strings();
-    let menu = CreateMenu()?;
+    let menu = if context { CreatePopupMenu()? } else { CreateMenu()? };
     let result = (|| -> Result<()> {
+        if context && status != PreviewStatus::Live {
+            append_menu(menu, MF_STRING | MF_GRAYED, 0, &status.title(strings))?;
+            append_menu(menu, MF_SEPARATOR, 0, "")?;
+        }
         let display_menu = append_submenu(menu, strings.display)?;
         for (index, display) in displays.iter().enumerate() {
             let label = mon_label(display, strings).replace('&', "&&");
@@ -588,6 +596,10 @@ unsafe fn refresh_menu(window: HWND) -> Result<()> {
         let view = append_submenu(menu, strings.view)?;
         append_menu(view, MF_STRING, ID_MAXIMIZE_RESTORE, strings.maximize_restore)?;
         append_menu(view, MF_STRING, ID_FULL_SCREEN, &format!("{}\tF11", strings.full_screen))?;
+        if !context {
+            let frame = if frameless { strings.show_frame } else { strings.frameless };
+            append_menu(view, MF_STRING, ID_FRAMELESS, frame)?;
+        }
         let top = if always_on_top { strings.top_on } else { strings.top_off };
         append_menu(view, MF_STRING, ID_ALWAYS_ON_TOP, top)?;
         let scaling = if stretch { strings.stretch } else { strings.fit };
@@ -599,17 +611,31 @@ unsafe fn refresh_menu(window: HWND) -> Result<()> {
             let flags = if language == option { MF_STRING | MF_CHECKED } else { MF_STRING };
             append_menu(language_menu, flags, ID_FIRST_LANGUAGE + index, option.name())?;
         }
-        SetMenu(window, menu)?;
+        if context {
+            append_menu(menu, MF_SEPARATOR, 0, "")?;
+            append_menu(menu, MF_STRING, ID_FRAMELESS, strings.show_frame)?;
+            append_menu(menu, MF_STRING, ID_MINIMIZE, strings.minimize)?;
+            append_menu(menu, MF_STRING, ID_CLOSE, strings.close)?;
+        }
         Ok(())
     })();
     if result.is_err() {
         let _ = DestroyMenu(menu);
     }
-    result
+    result.map(|_| menu)
+}
+
+unsafe fn refresh_menu(window: HWND) -> Result<()> {
+    let menu = build_menu(false)?;
+    if let Err(error) = SetMenu(window, menu) {
+        let _ = DestroyMenu(menu);
+        return Err(error);
+    }
+    Ok(())
 }
 
 unsafe fn replace_menu(window: HWND) {
-    if is_full_screen() {
+    if is_full_screen() || is_frameless_windowed() {
         return;
     }
     let old_menu = GetMenu(window);
@@ -620,6 +646,94 @@ unsafe fn replace_menu(window: HWND) {
 
 fn is_full_screen() -> bool {
     PREVIEW.with(|preview| preview.borrow().as_ref().is_some_and(|preview| preview.full_screen.is_some()))
+}
+
+fn is_frameless_windowed() -> bool {
+    PREVIEW.with(|preview| {
+        preview.borrow().as_ref().is_some_and(|preview| preview.frameless && preview.full_screen.is_none())
+    })
+}
+
+unsafe fn toggle_frameless(window: HWND) -> Result<()> {
+    let enabled = !is_frameless_windowed();
+    PREVIEW.with(|preview| {
+        let mut preview = preview.borrow_mut();
+        let preview = preview.as_mut().unwrap();
+        preview.changing_window_mode = true;
+        preview.frameless = enabled;
+    });
+    let menu_result = if enabled {
+        let old_menu = GetMenu(window);
+        let result = SetMenu(window, None);
+        if result.is_ok() && !old_menu.0.is_null() {
+            let _ = DestroyMenu(old_menu);
+        }
+        result
+    } else {
+        refresh_menu(window)
+    };
+    if menu_result.is_err() {
+        PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().frameless = !enabled);
+    }
+    let frame_result = SetWindowPos(window, None, 0, 0, 0, 0,
+        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().changing_window_mode = false);
+    remember_window_bounds(window);
+    update_capture(window);
+    menu_result.and(frame_result)
+}
+
+fn screen_point(lparam: LPARAM) -> POINT {
+    POINT { x: lparam.0 as i16 as i32, y: (lparam.0 >> 16) as i16 as i32 }
+}
+
+unsafe fn frameless_hit_test(window: HWND, point: POINT) -> LRESULT {
+    if IsZoomed(window).as_bool() {
+        return LRESULT(HTCAPTION as isize);
+    }
+    let mut bounds = RECT::default();
+    if GetWindowRect(window, &mut bounds).is_err() {
+        return LRESULT(HTCAPTION as isize);
+    }
+    let resize_zone = 8 * GetDpiForWindow(window).max(96) as i32 / 96;
+    let horizontal = resize_zone.min((bounds.right - bounds.left) / 3);
+    let vertical = resize_zone.min((bounds.bottom - bounds.top) / 3);
+    let left = point.x < bounds.left + horizontal;
+    let right = point.x >= bounds.right - horizontal;
+    let top = point.y < bounds.top + vertical;
+    let bottom = point.y >= bounds.bottom - vertical;
+    let hit = match (left, right, top, bottom) {
+        (true, _, true, _) => HTTOPLEFT,
+        (_, true, true, _) => HTTOPRIGHT,
+        (true, _, _, true) => HTBOTTOMLEFT,
+        (_, true, _, true) => HTBOTTOMRIGHT,
+        (true, _, _, _) => HTLEFT,
+        (_, true, _, _) => HTRIGHT,
+        (_, _, true, _) => HTTOP,
+        (_, _, _, true) => HTBOTTOM,
+        _ => HTCAPTION,
+    };
+    LRESULT(hit as isize)
+}
+
+unsafe fn show_context_menu(window: HWND, lparam: LPARAM) -> Result<()> {
+    let mut point = screen_point(lparam);
+    if lparam.0 == -1 {
+        // The keyboard context-menu action does not supply a mouse position.
+        let mut bounds = RECT::default();
+        GetWindowRect(window, &mut bounds)?;
+        point = POINT { x: bounds.left + 8, y: bounds.top + 8 };
+    }
+    let menu = build_menu(true)?;
+    let _ = SetForegroundWindow(window);
+    let command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        point.x, point.y, 0, window, None).0;
+    let _ = DestroyMenu(menu);
+    let _ = PostMessageW(window, WM_NULL, WPARAM(0), LPARAM(0));
+    if command > 0 {
+        PostMessageW(window, WM_COMMAND, WPARAM(command as usize), LPARAM(0))?;
+    }
+    Ok(())
 }
 
 unsafe fn full_screen_rect(window: HWND) -> Result<RECT> {
@@ -875,11 +989,40 @@ unsafe fn update_capture(window: HWND) {
 }
 
 unsafe extern "system" fn video_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == WM_NCHITTEST && is_frameless_windowed() {
+        // The image is view-only. Let the parent handle drags and right-clicks.
+        return LRESULT(HTTRANSPARENT as isize);
+    }
     DefWindowProcW(window, message, wparam, lparam)
 }
 
 unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_NCCALCSIZE if is_frameless_windowed() => {
+            if IsZoomed(window).as_bool() {
+                // A maximized frameless window should still leave room for the taskbar.
+                let client = if wparam.0 == 0 {
+                    &mut *(lparam.0 as *mut RECT)
+                } else {
+                    &mut (*(lparam.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0]
+                };
+                let monitor = MonitorFromRect(client, MONITOR_DEFAULTTONEAREST);
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                    *client = info.rcWork;
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST if is_frameless_windowed() => frameless_hit_test(window, screen_point(lparam)),
+        WM_NCRBUTTONDOWN if is_frameless_windowed() => LRESULT(0),
+        WM_NCRBUTTONUP | WM_CONTEXTMENU if is_frameless_windowed() => {
+            let _ = show_context_menu(window, lparam);
+            LRESULT(0)
+        }
         WM_PRESENT_STATUS => {
             let current = PREVIEW.with(|preview| {
                 preview.borrow().as_ref().is_some_and(|preview| {
@@ -948,6 +1091,12 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
                 let _ = ShowWindow(window, command);
             } else if id == ID_FULL_SCREEN {
                 let _ = toggle_full_screen(window);
+            } else if id == ID_FRAMELESS {
+                let _ = toggle_frameless(window);
+            } else if id == ID_MINIMIZE {
+                let _ = ShowWindow(window, SW_MINIMIZE);
+            } else if id == ID_CLOSE {
+                let _ = PostMessageW(window, WM_CLOSE, WPARAM(0), LPARAM(0));
             } else if id == ID_PLAY_PAUSE {
                 let (paused, feed) = PREVIEW.with(|preview| {
                     let mut preview = preview.borrow_mut();
@@ -1094,6 +1243,7 @@ fn main() -> Result<()> {
             *preview.borrow_mut() = Some(Preview {
                 displays, capture: None, settings, check_placement_on_restore: false, paused: false,
                 full_screen: None, changing_window_mode: false, status: PreviewStatus::Live,
+                frameless: false,
             });
         });
         refresh_menu(window)?;
