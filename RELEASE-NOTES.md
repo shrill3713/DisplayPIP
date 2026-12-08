@@ -31,7 +31,7 @@ Windows 11, a Direct3D 11-capable GPU, and at least two displays visible in Wind
 - Keep the preview off the source display: overlap pauses capture to avoid recursive mirroring. If the selected source disconnects, the window stays open and resumes when that source returns. Manual Pause remains in effect until Play.
 - The preview cannot control the mirrored content. Protected content or exclusive fullscreen applications may appear black; try windowed or borderless mode.
 - Presentation is capped at 30 fps; the Windows capture API may deliver frames more frequently. No latency, FPS, CPU, GPU, or memory guarantee is made.
-- Earlier builds passed native Windows ARM64 and Intel x64 live-mirroring/taskbar-restore checks. For v0.6.0, both packages passed build, architecture, version, embedded-icon, and archive checks. Both executables opened responsive windows in Windows 11 ARM64 (x64 under emulation); the saved source was disconnected, so fresh live-capture testing remains outstanding. See [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/RELEASE-CHECKLIST.md).
+- Earlier builds passed native Windows ARM64 and Intel x64 live-mirroring/taskbar-restore checks. For v0.6.0, both packages passed build, architecture, version, embedded-icon, and archive checks. Both executables opened responsive windows in Windows 11 ARM64 (x64 under emulation); the saved source was disconnected, so fresh live-capture testing remains outstanding. See [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/RELEASE-CHECKLIST.md).
 - Remaining checks include recovery when the display holding the preview is removed, mixed-DPI/portrait layouts, paused resize/reconnect, saved bounds after window-mode changes, and direct frame-rate measurement.
 
 ### Settings and removal
@@ -40,7 +40,7 @@ Source, normal window bounds, scaling, Always on Top, and language are saved in 
 
 ### Acknowledgments and license
 
-DisplayPIP is derived from [ScreenMirror v0.5.0 by Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), baseline commit `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Thank you for the original Windows Graphics Capture / Direct3D 11 implementation. The original MIT copyright and license are preserved in [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/LICENSE). Thanks also to the Rust, windows-rs, winresource, and transitive dependency contributors; exact versions and supplied license texts are in [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/THIRD-PARTY-NOTICES.md). This release uses DisplayPIP’s new transparent layered-screen icon, replacing the upstream icon.
+DisplayPIP is derived from [ScreenMirror v0.5.0 by Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), baseline commit `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Thank you for the original Windows Graphics Capture / Direct3D 11 implementation. The original MIT copyright and license are preserved in [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/LICENSE). Thanks also to the Rust, windows-rs, winresource, and transitive dependency contributors; exact versions and supplied license texts are in [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/THIRD-PARTY-NOTICES.md). This release uses DisplayPIP’s new transparent layered-screen icon, replacing the upstream icon.
 
 ### Troubleshooting and feedback
 
@@ -77,7 +77,7 @@ Run `Get-FileHash .\DisplayPIP-v0.6.0-x64.zip -Algorithm SHA256` (or use the ARM
 - 请将预览窗口移出源显示器；重叠时会暂停捕获以避免递归画面。源显示器断开时窗口保持打开，同一源重新连接后恢复。手动暂停会一直保持，直到按下“播放”。
 - 预览不能操作源画面。受保护内容或独占全屏应用可能显示黑屏，可尝试窗口化或无边框全屏。
 - 应用呈现上限为 30 fps；Windows 捕获 API 仍可能以更高频率提供帧。不保证延迟、帧率、CPU、GPU 或内存占用。
-- 此前版本已通过原生 Windows ARM64 和 Intel x64 的实时镜像及任务栏还原检查。v0.6.0 的两个包均已通过构建、架构、版本、嵌入图标和归档检查。两个程序在 Windows 11 ARM64 中均能打开并响应（x64 通过模拟运行）；保存的源显示器未连接，因此新版实时捕获仍待复测。记录见 [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/RELEASE-CHECKLIST.md)。
+- 此前版本已通过原生 Windows ARM64 和 Intel x64 的实时镜像及任务栏还原检查。v0.6.0 的两个包均已通过构建、架构、版本、嵌入图标和归档检查。两个程序在 Windows 11 ARM64 中均能打开并响应（x64 通过模拟运行）；保存的源显示器未连接，因此新版实时捕获仍待复测。记录见 [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/RELEASE-CHECKLIST.md)。
 - 待验证项目包括移除预览所在显示器后的窗口恢复、混合 DPI/纵向显示器、暂停时调整大小及重连、切换窗口模式后的窗口位置保存，以及直接帧率测量。
 
 ### 设置与移除
@@ -86,7 +86,7 @@ Run `Get-FileHash .\DisplayPIP-v0.6.0-x64.zip -Algorithm SHA256` (or use the ARM
 
 ### 致谢与许可证
 
-DisplayPIP 基于 [Ryu2O77 的 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)，基线提交为 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`。感谢原作者的 Windows Graphics Capture / Direct3D 11 实现。原始 MIT 版权和许可声明完整保留在 [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/LICENSE)。同时感谢 Rust、windows-rs、winresource 及间接依赖的贡献者；确切版本和原始许可证文本见 [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/THIRD-PARTY-NOTICES.md)。此版本使用 DisplayPIP 新的透明叠层屏幕图标，替换上游图标。本地化说明不替代原始许可证。
+DisplayPIP 基于 [Ryu2O77 的 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)，基线提交为 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`。感谢原作者的 Windows Graphics Capture / Direct3D 11 实现。原始 MIT 版权和许可声明完整保留在 [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/LICENSE)。同时感谢 Rust、windows-rs、winresource 及间接依赖的贡献者；确切版本和原始许可证文本见 [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/THIRD-PARTY-NOTICES.md)。此版本使用 DisplayPIP 新的透明叠层屏幕图标，替换上游图标。本地化说明不替代原始许可证。
 
 ### 故障排查与反馈
 
@@ -123,7 +123,7 @@ Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設
 - プレビューをソース画面に重ねないでください。再帰表示を防ぐため、重なるとキャプチャを停止します。ソース切断時もウィンドウは開いたままで、同じソースの再接続時に再開します。手動の一時停止は「再生」まで維持されます。
 - プレビューから元の画面を操作することはできません。保護されたコンテンツや排他的全画面アプリは黒く表示される場合があります。ウィンドウ表示やボーダーレス表示を試してください。
 - アプリの描画上限は 30 fps です。Windows のキャプチャ API はそれ以上の頻度でフレームを渡す場合があります。遅延、FPS、CPU、GPU、メモリ使用量の保証はありません。
-- 以前のビルドでは Windows ARM64 および Intel x64 のネイティブ環境でライブ表示とタスクバーからの復元を確認済みです。v0.6.0 の両パッケージはビルド、アーキテクチャ、バージョン、埋め込みアイコン、アーカイブの確認を通過しました。Windows 11 ARM64 で両実行ファイルのウィンドウが応答することを確認しました（x64 はエミュレーション）。保存済みソースが未接続のため、新ビルドのライブキャプチャは未検証です。記録は [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/RELEASE-CHECKLIST.md) を参照してください。
+- 以前のビルドでは Windows ARM64 および Intel x64 のネイティブ環境でライブ表示とタスクバーからの復元を確認済みです。v0.6.0 の両パッケージはビルド、アーキテクチャ、バージョン、埋め込みアイコン、アーカイブの確認を通過しました。Windows 11 ARM64 で両実行ファイルのウィンドウが応答することを確認しました（x64 はエミュレーション）。保存済みソースが未接続のため、新ビルドのライブキャプチャは未検証です。記録は [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/RELEASE-CHECKLIST.md) を参照してください。
 - プレビューを置いた画面の取り外し後の復元、混在 DPI/縦向き画面、一時停止中のサイズ変更・再接続、表示モード変更後の保存位置、直接的なフレームレート測定は未検証です。
 
 ### 設定と削除
@@ -132,7 +132,7 @@ Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設
 
 ### 謝辞とライセンス
 
-DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/THIRD-PARTY-NOTICES.md) にあります。本リリースでは上流のアイコンを DisplayPIP の新しい透明な重なり合う画面のアイコンに置き換えています。翻訳による説明はライセンス原文に代わるものではありません。
+DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/THIRD-PARTY-NOTICES.md) にあります。本リリースでは上流のアイコンを DisplayPIP の新しい透明な重なり合う画面のアイコンに置き換えています。翻訳による説明はライセンス原文に代わるものではありません。
 
 ### トラブル対処と報告
 
@@ -169,7 +169,7 @@ Windows 11, Direct3D 11 지원 GPU, Windows 디스플레이 설정에 표시되�
 - 미리 보기 창이 소스 디스플레이와 겹치지 않게 하세요. 반복 화면을 방지하기 위해 겹치면 캡처를 중단합니다. 소스 연결이 끊겨도 창은 유지되며 같은 소스가 다시 연결되면 재개됩니다. 수동 일시 정지는 “재생”을 누를 때까지 유지됩니다.
 - 미리 보기로 원본 화면을 조작할 수 없습니다. 보호된 콘텐츠나 독점 전체 화면 앱은 검게 표시될 수 있습니다. 창 모드나 테두리 없는 전체 화면을 사용해 보세요.
 - 앱의 화면 표시는 최대 30 fps입니다. Windows 캡처 API는 더 자주 프레임을 전달할 수 있습니다. 지연 시간, FPS, CPU, GPU, 메모리 사용량을 보장하지 않습니다.
-- 이전 빌드는 네이티브 Windows ARM64 및 Intel x64에서 실시간 미러링과 작업 표시줄 복원 검사를 통과했습니다. v0.6.0의 두 패키지는 빌드, 아키텍처, 버전, 포함된 아이콘 및 압축 파일 검사를 통과했습니다. Windows 11 ARM64에서 두 실행 파일 모두 응답하는 창을 열었습니다(x64는 에뮬레이션). 저장된 소스가 연결되지 않아 새 빌드의 실시간 캡처는 아직 재검증하지 못했습니다. 기록은 [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/RELEASE-CHECKLIST.md)를 참조하세요.
+- 이전 빌드는 네이티브 Windows ARM64 및 Intel x64에서 실시간 미러링과 작업 표시줄 복원 검사를 통과했습니다. v0.6.0의 두 패키지는 빌드, 아키텍처, 버전, 포함된 아이콘 및 압축 파일 검사를 통과했습니다. Windows 11 ARM64에서 두 실행 파일 모두 응답하는 창을 열었습니다(x64는 에뮬레이션). 저장된 소스가 연결되지 않아 새 빌드의 실시간 캡처는 아직 재검증하지 못했습니다. 기록은 [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/RELEASE-CHECKLIST.md)를 참조하세요.
 - 미리 보기 창이 있는 디스플레이 제거 후 복구, 혼합 DPI/세로 화면, 일시 정지 중 크기 조절과 재연결, 창 모드 변경 후 위치 저장, 직접적인 프레임 속도 측정은 아직 검증되지 않았습니다.
 
 ### 설정 및 제거
@@ -178,7 +178,7 @@ Windows 11, Direct3D 11 지원 GPU, Windows 디스플레이 설정에 표시되�
 
 ### 감사의 말 및 라이선스
 
-DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)을 기반으로 합니다. 기준 커밋은 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`입니다. Windows Graphics Capture / Direct3D 11 원본 구현에 감사드립니다. 원래 MIT 저작권 및 라이선스 문구는 [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/LICENSE)에 그대로 보존되어 있습니다. Rust, windows-rs, winresource 및 간접 의존성 기여자에게도 감사드립니다. 정확한 버전과 원문은 [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/THIRD-PARTY-NOTICES.md)에 있습니다. 이번 릴리스는 업스트림 아이콘 대신 DisplayPIP의 새로운 투명 겹친 화면 아이콘을 사용합니다. 번역된 설명은 라이선스 원문을 대체하지 않습니다.
+DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)을 기반으로 합니다. 기준 커밋은 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`입니다. Windows Graphics Capture / Direct3D 11 원본 구현에 감사드립니다. 원래 MIT 저작권 및 라이선스 문구는 [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/LICENSE)에 그대로 보존되어 있습니다. Rust, windows-rs, winresource 및 간접 의존성 기여자에게도 감사드립니다. 정확한 버전과 원문은 [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/THIRD-PARTY-NOTICES.md)에 있습니다. 이번 릴리스는 업스트림 아이콘 대신 DisplayPIP의 새로운 투명 겹친 화면 아이콘을 사용합니다. 번역된 설명은 라이선스 원문을 대체하지 않습니다.
 
 ### 문제 해결 및 피드백
 
@@ -215,7 +215,7 @@ DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/Screen
 - Не размещайте окно предпросмотра на дисплее-источнике: при пересечении захват приостанавливается во избежание рекурсии. При отключении источника окно остаётся открытым, а при возврате того же дисплея показ возобновляется. Ручная пауза сохраняется до команды воспроизведения.
 - Управлять содержимым исходного дисплея из предпросмотра нельзя. Защищённое содержимое и приложения в эксклюзивном полноэкранном режиме могут показывать чёрный экран; попробуйте оконный режим или полный экран без рамки.
 - Частота показа ограничена 30 fps; API захвата Windows может передавать кадры чаще. Задержка, FPS и потребление CPU, GPU и памяти не гарантируются.
-- Предыдущие сборки прошли проверки живого изображения и восстановления с панели задач на Windows ARM64 и Intel x64 в нативном режиме. Оба пакета v0.6.0 прошли проверки сборки, архитектуры, версии, встроенного значка и архивов. Оба приложения открыли отвечающие окна в Windows 11 ARM64 (x64 — через эмуляцию). Сохранённый источник был отключён, поэтому живой захват в новых сборках ещё не перепроверен. Результаты — в [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/RELEASE-CHECKLIST.md).
+- Предыдущие сборки прошли проверки живого изображения и восстановления с панели задач на Windows ARM64 и Intel x64 в нативном режиме. Оба пакета v0.6.0 прошли проверки сборки, архитектуры, версии, встроенного значка и архивов. Оба приложения открыли отвечающие окна в Windows 11 ARM64 (x64 — через эмуляцию). Сохранённый источник был отключён, поэтому живой захват в новых сборках ещё не перепроверен. Результаты — в [RELEASE-CHECKLIST.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/RELEASE-CHECKLIST.md).
 - Ещё не проверены восстановление после удаления дисплея с окном предпросмотра, смешанный DPI/портретные экраны, изменение размера и переподключение на паузе, сохранение положения после смены режима окна и прямое измерение частоты кадров.
 
 ### Настройки и удаление
@@ -224,7 +224,7 @@ DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/Screen
 
 ### Благодарности и лицензия
 
-DisplayPIP основан на [ScreenMirror v0.5.0 автора Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), исходный коммит `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Спасибо за исходную реализацию Windows Graphics Capture / Direct3D 11. Первоначальные уведомление об авторском праве и лицензия MIT сохранены без изменений в [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/LICENSE). Благодарим также участников Rust, windows-rs, winresource и транзитивных зависимостей; точные версии и тексты лицензий — в [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/v0.6.0/THIRD-PARTY-NOTICES.md). В выпуске используется новый прозрачный значок DisplayPIP с наложенными экранами вместо значка исходного проекта. Переведённые пояснения не заменяют оригиналы лицензий.
+DisplayPIP основан на [ScreenMirror v0.5.0 автора Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), исходный коммит `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Спасибо за исходную реализацию Windows Graphics Capture / Direct3D 11. Первоначальные уведомление об авторском праве и лицензия MIT сохранены без изменений в [LICENSE](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/LICENSE). Благодарим также участников Rust, windows-rs, winresource и транзитивных зависимостей; точные версии и тексты лицензий — в [THIRD-PARTY-NOTICES.md](https://github.com/shrill3713/DisplayPIP/blob/a66fcdfd994cb8ce0faae3995af5d805f0f6cd89/THIRD-PARTY-NOTICES.md). В выпуске используется новый прозрачный значок DisplayPIP с наложенными экранами вместо значка исходного проекта. Переведённые пояснения не заменяют оригиналы лицензий.
 
 ### Устранение неполадок и обратная связь
 
