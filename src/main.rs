@@ -35,6 +35,7 @@ use windows::{
         },
         UI::{
             HiDpi::*,
+            Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11},
             WindowsAndMessaging::*,
         },
     },
@@ -190,9 +191,24 @@ fn mon_label(m: &Mon) -> String {
 struct Capture {
     id: usize,
     window: HWND,
+    source_bounds: RECT,
+    feed: Option<CaptureFeed>,
+    // Keep the presented frame on the GPU when the live feed is closed.
+    _swap_chain: IDXGISwapChain1,
+}
+
+struct CaptureFeed {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     token: windows::Foundation::EventRegistrationToken,
+}
+
+impl Drop for CaptureFeed {
+    fn drop(&mut self) {
+        let _ = self.pool.RemoveFrameArrived(self.token);
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
 }
 
 impl Capture {
@@ -211,7 +227,13 @@ impl Capture {
             None,
         )?;
         match Self::start_inner(source, window, parent, id) {
-            Ok((pool, session, token)) => Ok(Self { id, window, pool, session, token }),
+            Ok((feed, swap_chain)) => Ok(Self {
+                id,
+                window,
+                source_bounds: source.rect,
+                feed: Some(feed),
+                _swap_chain: swap_chain,
+            }),
             Err(error) => {
                 let _ = DestroyWindow(window);
                 Err(error)
@@ -224,11 +246,7 @@ impl Capture {
         hwnd: HWND,
         parent: HWND,
         id: usize,
-    ) -> Result<(
-        Direct3D11CaptureFramePool,
-        GraphicsCaptureSession,
-        windows::Foundation::EventRegistrationToken,
-    )> {
+    ) -> Result<(CaptureFeed, IDXGISwapChain1)> {
         // D3D11 device
         let mut device: Option<ID3D11Device> = None;
         let mut ctx: Option<ID3D11DeviceContext> = None;
@@ -364,22 +382,15 @@ impl Capture {
         let _ = session.SetIsCursorCaptureEnabled(true);
         // Windows 11 only; ignored on Windows 10 (yellow border).
         let _ = session.SetIsBorderRequired(false);
-        if let Err(error) = session.StartCapture() {
-            let _ = pool.RemoveFrameArrived(token);
-            let _ = session.Close();
-            let _ = pool.Close();
-            return Err(error);
-        }
-
-        Ok((pool, session, token))
+        let feed = CaptureFeed { pool, session, token };
+        feed.session.StartCapture()?;
+        Ok((feed, swap))
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.pool.RemoveFrameArrived(self.token);
-        let _ = self.session.Close();
-        let _ = self.pool.Close();
+        drop(self.feed.take());
         unsafe {
             if IsWindow(self.window).as_bool() {
                 let _ = DestroyWindow(self.window);
@@ -390,6 +401,9 @@ impl Drop for Capture {
 
 const ID_ALWAYS_ON_TOP: usize = 1;
 const ID_SCALING: usize = 2;
+const ID_PLAY_PAUSE: usize = 3;
+const ID_MAXIMIZE_RESTORE: usize = 4;
+const ID_FULL_SCREEN: usize = 5;
 const ID_FIRST_DISPLAY: usize = 100;
 
 struct Settings {
@@ -460,6 +474,15 @@ struct Preview {
     capture: Option<Capture>,
     settings: Settings,
     check_placement_on_restore: bool,
+    paused: bool,
+    full_screen: Option<FullScreen>,
+    changing_window_mode: bool,
+}
+
+struct FullScreen {
+    placement: WINDOWPLACEMENT,
+    window_style: isize,
+    menu: HMENU,
 }
 
 thread_local! {
@@ -467,10 +490,11 @@ thread_local! {
 }
 
 unsafe fn refresh_menu(window: HWND) -> Result<()> {
-    let (displays, source, always_on_top, stretch) = PREVIEW.with(|preview| {
+    let (displays, source, always_on_top, stretch, paused) = PREVIEW.with(|preview| {
         let preview = preview.borrow();
         let preview = preview.as_ref().unwrap();
-        (preview.displays.clone(), preview.settings.source.clone(), preview.settings.always_on_top, preview.settings.stretch)
+        (preview.displays.clone(), preview.settings.source.clone(),
+            preview.settings.always_on_top, preview.settings.stretch, preview.paused)
     });
     let menu = CreateMenu()?;
     let display_menu = match CreatePopupMenu() {
@@ -486,6 +510,13 @@ unsafe fn refresh_menu(window: HWND) -> Result<()> {
         return Err(error);
     }
     let result = (|| -> Result<()> {
+        let view = CreatePopupMenu()?;
+        if let Err(error) = AppendMenuW(menu, MF_POPUP, view.0 as usize, w!("&View")) {
+            let _ = DestroyMenu(view);
+            return Err(error);
+        }
+        AppendMenuW(view, MF_STRING, ID_MAXIMIZE_RESTORE, w!("Ma&ximize / Restore"))?;
+        AppendMenuW(view, MF_STRING, ID_FULL_SCREEN, w!("&Full Screen\tF11"))?;
         for (index, display) in displays.iter().enumerate() {
             let label = wide(&mon_label(display).replace('&', "&&"));
             let mut flags = MF_STRING;
@@ -499,9 +530,11 @@ unsafe fn refresh_menu(window: HWND) -> Result<()> {
         } else {
             w!("Always on &Top: Off")
         };
-        AppendMenuW(menu, MF_STRING, ID_ALWAYS_ON_TOP, label)?;
+        AppendMenuW(view, MF_STRING, ID_ALWAYS_ON_TOP, label)?;
         let scaling = if stretch { w!("&Scale: Stretch") } else { w!("&Scale: Fit") };
-        AppendMenuW(menu, MF_STRING, ID_SCALING, scaling)?;
+        AppendMenuW(view, MF_STRING, ID_SCALING, scaling)?;
+        let playback = if paused { w!("&Play") } else { w!("&Pause") };
+        AppendMenuW(menu, MF_STRING, ID_PLAY_PAUSE, playback)?;
         SetMenu(window, menu)?;
         Ok(())
     })();
@@ -512,9 +545,94 @@ unsafe fn refresh_menu(window: HWND) -> Result<()> {
 }
 
 unsafe fn replace_menu(window: HWND) {
+    if is_full_screen() {
+        return;
+    }
     let old_menu = GetMenu(window);
     if refresh_menu(window).is_ok() && !old_menu.0.is_null() {
         let _ = DestroyMenu(old_menu);
+    }
+}
+
+fn is_full_screen() -> bool {
+    PREVIEW.with(|preview| preview.borrow().as_ref().is_some_and(|preview| preview.full_screen.is_some()))
+}
+
+unsafe fn full_screen_rect(window: HWND) -> Result<RECT> {
+    let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        Ok(info.rcMonitor)
+    } else {
+        Err(Error::from_win32())
+    }
+}
+
+unsafe fn apply_full_screen_rect(window: HWND, rect: RECT) -> Result<()> {
+    SetWindowPos(window, None, rect.left, rect.top, rect.right - rect.left,
+        rect.bottom - rect.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE)
+}
+
+unsafe fn toggle_full_screen(window: HWND) -> Result<()> {
+    if is_full_screen() {
+        let saved = PREVIEW.with(|preview| {
+            let mut preview = preview.borrow_mut();
+            let preview = preview.as_mut().unwrap();
+            preview.changing_window_mode = true;
+            preview.full_screen.take().unwrap()
+        });
+        SetWindowLongPtrW(window, GWL_STYLE, saved.window_style);
+        let menu_result = SetMenu(window, saved.menu);
+        if menu_result.is_err() {
+            let _ = DestroyMenu(saved.menu);
+        }
+        let placement_result = SetWindowPlacement(window, &saved.placement);
+        let frame_result = SetWindowPos(window, None, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().changing_window_mode = false);
+        replace_menu(window);
+        remember_window_bounds(window);
+        update_capture(window);
+        menu_result.and(placement_result).and(frame_result)
+    } else {
+        let rect = full_screen_rect(window)?;
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        GetWindowPlacement(window, &mut placement)?;
+        let saved = FullScreen {
+            placement,
+            window_style: GetWindowLongPtrW(window, GWL_STYLE) & !((WS_MINIMIZE | WS_MAXIMIZE).0 as isize),
+            menu: GetMenu(window),
+        };
+        PREVIEW.with(|preview| {
+            let mut preview = preview.borrow_mut();
+            let preview = preview.as_mut().unwrap();
+            preview.changing_window_mode = true;
+            preview.full_screen = Some(saved);
+        });
+        if let Err(error) = SetMenu(window, None) {
+            PREVIEW.with(|preview| {
+                let mut preview = preview.borrow_mut();
+                let preview = preview.as_mut().unwrap();
+                preview.full_screen = None;
+                preview.changing_window_mode = false;
+            });
+            return Err(error);
+        }
+        SetWindowLongPtrW(window, GWL_STYLE, (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
+        if let Err(error) = apply_full_screen_rect(window, rect) {
+            // Restore the frame and menu if the full-screen resize fails.
+            let _ = toggle_full_screen(window);
+            return Err(error);
+        }
+        PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().changing_window_mode = false);
+        update_capture(window);
+        Ok(())
     }
 }
 
@@ -560,7 +678,7 @@ fn window_placement(saved: Option<RECT>, displays: &[Mon], dpi: i32) -> Option<R
 }
 
 unsafe fn remember_window_bounds(window: HWND) {
-    if IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
+    if IsIconic(window).as_bool() || IsZoomed(window).as_bool() || !IsWindowVisible(window).as_bool() {
         return;
     }
     let mut bounds = RECT::default();
@@ -570,6 +688,9 @@ unsafe fn remember_window_bounds(window: HWND) {
     let replacement = PREVIEW.with(|preview| {
         let mut preview = preview.borrow_mut();
         let preview = preview.as_mut()?;
+        if preview.full_screen.is_some() || preview.changing_window_mode {
+            return None;
+        }
         let check_placement = std::mem::take(&mut preview.check_placement_on_restore);
         preview.settings.bounds = Some(bounds);
         if check_placement && !window_on_display(bounds, &preview.displays) {
@@ -606,19 +727,40 @@ fn image_rect(client: RECT, source: RECT, stretch: bool) -> RECT {
     }
 }
 
+unsafe fn resize_video(child: HWND, rect: RECT) {
+    let _ = SetWindowPos(child, None, rect.left, rect.top, rect.right - rect.left,
+        rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 unsafe fn update_capture(window: HWND) {
-    let Some((source, active, display_count, has_selection, stretch)) = PREVIEW.with(|preview| {
+    let Some((source, surface, display_count, has_selection, stretch, paused)) = PREVIEW.with(|preview| {
         let preview = preview.borrow();
         let preview = preview.as_ref()?;
+        if preview.changing_window_mode {
+            return None;
+        }
         let source = preview.displays.iter().find(|display| display.matches_source(preview.settings.source.as_deref()));
-        Some((source.cloned(), preview.capture.as_ref().map(|capture| capture.window),
-            preview.displays.len(), preview.settings.source.is_some(), preview.settings.stretch))
+        let surface = preview.capture.as_ref().map(|capture| (capture.window, capture.source_bounds));
+        Some((source.cloned(), surface, preview.displays.len(), preview.settings.source.is_some(),
+            preview.settings.stretch, preview.paused))
     }) else {
         return;
     };
 
     if IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
-        stop_capture();
+        if !paused {
+            stop_capture();
+        }
+        return;
+    }
+
+    if paused {
+        if let Some((child, source_bounds)) = surface {
+            let mut client = RECT::default();
+            if GetClientRect(window, &mut client).is_ok() {
+                resize_video(child, image_rect(client, source_bounds, stretch));
+            }
+        }
         return;
     }
 
@@ -641,8 +783,13 @@ unsafe fn update_capture(window: HWND) {
         return;
     }
     let bounds = source.rect;
-    let overlaps_source = window_rect.left < bounds.right && window_rect.right > bounds.left
-        && window_rect.top < bounds.bottom && window_rect.bottom > bounds.top;
+    let overlaps_source = if IsZoomed(window).as_bool() {
+        // The invisible resize frame of a maximized window can cross a display edge.
+        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == source.h
+    } else {
+        window_rect.left < bounds.right && window_rect.right > bounds.left
+            && window_rect.top < bounds.bottom && window_rect.bottom > bounds.top
+    };
     if overlaps_source {
         stop_capture();
         set_text(window, "DisplayPIP | Move preview off source display");
@@ -650,9 +797,8 @@ unsafe fn update_capture(window: HWND) {
     }
 
     let rect = image_rect(client, bounds, stretch);
-    if let Some(child) = active {
-        let _ = SetWindowPos(child, None, rect.left, rect.top, rect.right - rect.left,
-            rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if let Some((child, _)) = surface {
+        resize_video(child, rect);
         return;
     }
     match Capture::start(window, &source, rect) {
@@ -672,8 +818,10 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
     match message {
         WM_PRESENT_STATUS => {
             let current = PREVIEW.with(|preview| {
-                preview.borrow().as_ref().and_then(|preview| preview.capture.as_ref())
-                    .is_some_and(|capture| capture.id == wparam.0)
+                preview.borrow().as_ref().is_some_and(|preview| {
+                    !preview.paused && preview.capture.as_ref()
+                        .is_some_and(|capture| capture.id == wparam.0)
+                })
             });
             if current {
                 if lparam.0 == 0 {
@@ -690,9 +838,11 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
-            let initialized = PREVIEW.with(|preview| preview.borrow().is_some());
-            if initialized {
-                stop_capture();
+            let paused = PREVIEW.with(|preview| preview.borrow().as_ref().map(|preview| preview.paused));
+            if let Some(paused) = paused {
+                if !paused {
+                    stop_capture();
+                }
                 let displays = monitors();
                 PREVIEW.with(|preview| {
                     let mut preview = preview.borrow_mut();
@@ -700,6 +850,11 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
                     preview.displays = displays;
                     preview.check_placement_on_restore = true;
                 });
+                if is_full_screen() && !IsIconic(window).as_bool() {
+                    if let Ok(rect) = full_screen_rect(window) {
+                        let _ = apply_full_screen_rect(window, rect);
+                    }
+                }
                 remember_window_bounds(window);
                 replace_menu(window);
                 update_capture(window);
@@ -723,6 +878,28 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
                 });
                 replace_menu(window);
                 update_capture(window);
+            } else if id == ID_MAXIMIZE_RESTORE {
+                let command = if IsZoomed(window).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                let _ = ShowWindow(window, command);
+            } else if id == ID_FULL_SCREEN {
+                let _ = toggle_full_screen(window);
+            } else if id == ID_PLAY_PAUSE {
+                let (paused, feed) = PREVIEW.with(|preview| {
+                    let mut preview = preview.borrow_mut();
+                    let preview = preview.as_mut().unwrap();
+                    preview.paused = !preview.paused;
+                    let feed = preview.capture.as_mut().and_then(|capture| capture.feed.take());
+                    (preview.paused, feed)
+                });
+                drop(feed);
+                if paused {
+                    set_text(window, "DisplayPIP | Paused");
+                } else {
+                    // Play starts a new feed on a new video surface.
+                    stop_capture();
+                }
+                replace_menu(window);
+                update_capture(window);
             } else if id >= ID_FIRST_DISPLAY {
                 let changed = PREVIEW.with(|preview| {
                     let mut preview = preview.borrow_mut();
@@ -743,16 +920,26 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            let rect = &*(lparam.0 as *const RECT);
-            let _ = SetWindowPos(window, None, rect.left, rect.top, rect.right - rect.left,
-                rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            let can_resize = PREVIEW.with(|preview| {
+                preview.borrow().as_ref().is_some_and(|preview| {
+                    preview.full_screen.is_none() && !preview.changing_window_mode
+                })
+            });
+            if can_resize {
+                let rect = &*(lparam.0 as *const RECT);
+                let _ = SetWindowPos(window, None, rect.left, rect.top, rect.right - rect.left,
+                    rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             LRESULT(0)
         }
         WM_DESTROY => {
             PREVIEW.with(|preview| {
-                if let Some(preview) = preview.borrow().as_ref() {
+                if let Some(preview) = preview.borrow_mut().as_mut() {
                     if let Err(error) = preview.settings.save() {
                         eprintln!("Could not save DisplayPIP settings: {error}");
+                    }
+                    if let Some(saved) = preview.full_screen.take() {
+                        let _ = DestroyMenu(saved.menu);
                     }
                 }
             });
@@ -819,12 +1006,13 @@ fn main() -> Result<()> {
             extended_style,
             w!("DisplayPIP"),
             w!("DisplayPIP"),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x, y, width, height, None, None, instance, None,
         )?;
         PREVIEW.with(|preview| {
             *preview.borrow_mut() = Some(Preview {
-                displays, capture: None, settings, check_placement_on_restore: false,
+                displays, capture: None, settings, check_placement_on_restore: false, paused: false,
+                full_screen: None, changing_window_mode: false,
             });
         });
         refresh_menu(window)?;
@@ -838,6 +1026,16 @@ fn main() -> Result<()> {
                 -1 => return Err(Error::from_win32()),
                 0 => break,
                 _ => {
+                    if message.message == WM_KEYDOWN
+                        && (message.wParam.0 == usize::from(VK_F11.0)
+                            || (message.wParam.0 == usize::from(VK_ESCAPE.0) && is_full_screen()))
+                    {
+                        // Ignore key repeat so holding F11 does not repeatedly change modes.
+                        if message.lParam.0 & (1 << 30) == 0 {
+                            let _ = toggle_full_screen(window);
+                        }
+                        continue;
+                    }
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
