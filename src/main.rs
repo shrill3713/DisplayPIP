@@ -2,6 +2,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod locale;
+
+use locale::{Language, Strings};
 use std::cell::RefCell;
 use std::io;
 use std::mem::size_of;
@@ -170,21 +173,20 @@ fn monitors() -> Vec<Mon> {
             m.name = n.clone();
             m.device_path = path.clone();
         }
-        if m.name.trim().is_empty() {
-            m.name = "Unnamed monitor".to_string();
-        }
     }
     v
 }
 
 /// Display label: "LG TV SSCR2 - 1920x1080 [primary]".
-fn mon_label(m: &Mon) -> String {
+fn mon_label(m: &Mon, strings: &Strings) -> String {
+    let name = if m.name.trim().is_empty() { strings.unnamed_monitor } else { &m.name };
+    let primary = if m.primary { format!(" [{}]", strings.primary) } else { String::new() };
     format!(
         "{} - {}x{}{}",
-        m.name,
+        name,
         m.rect.right - m.rect.left,
         m.rect.bottom - m.rect.top,
-        if m.primary { " [primary]" } else { "" }
+        primary,
     )
 }
 
@@ -404,6 +406,7 @@ const ID_SCALING: usize = 2;
 const ID_PLAY_PAUSE: usize = 3;
 const ID_MAXIMIZE_RESTORE: usize = 4;
 const ID_FULL_SCREEN: usize = 5;
+const ID_FIRST_LANGUAGE: usize = 10;
 const ID_FIRST_DISPLAY: usize = 100;
 
 struct Settings {
@@ -411,11 +414,15 @@ struct Settings {
     source: Option<String>,
     always_on_top: bool,
     stretch: bool,
+    language: Language,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { bounds: None, source: None, always_on_top: true, stretch: false }
+        Self {
+            bounds: None, source: None, always_on_top: true, stretch: false,
+            language: Language::default(),
+        }
     }
 }
 
@@ -433,6 +440,7 @@ impl Settings {
                 "source" if !value.is_empty() => settings.source = Some(value.to_owned()),
                 "always_on_top" => settings.always_on_top = value != "off",
                 "scale" => settings.stretch = value == "stretch",
+                "language" => settings.language = Language::from_code(value),
                 "window" => {
                     let mut values = value.split(',').map(str::parse::<i32>);
                     if let (Some(Ok(left)), Some(Ok(top)), Some(Ok(right)), Some(Ok(bottom)), None) =
@@ -455,7 +463,8 @@ impl Settings {
         let source = self.source.as_deref().unwrap_or_default();
         let top = if self.always_on_top { "on" } else { "off" };
         let scale = if self.stretch { "stretch" } else { "fit" };
-        let mut contents = format!("source={source}\nalways_on_top={top}\nscale={scale}\n");
+        let language = self.language.code();
+        let mut contents = format!("source={source}\nalways_on_top={top}\nscale={scale}\nlanguage={language}\n");
         if let Some(rect) = self.bounds {
             contents.push_str(&format!("window={},{},{},{}\n", rect.left, rect.top, rect.right, rect.bottom));
         }
@@ -477,6 +486,35 @@ struct Preview {
     paused: bool,
     full_screen: Option<FullScreen>,
     changing_window_mode: bool,
+    status: PreviewStatus,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PreviewStatus {
+    Live,
+    Paused,
+    Disconnected,
+    ConnectDisplay,
+    SelectDisplay,
+    MovePreview,
+    CaptureFailed(u32),
+    FrameError(u32),
+}
+
+impl PreviewStatus {
+    fn title(self, strings: &Strings) -> String {
+        let message = match self {
+            Self::Live => return "DisplayPIP".to_owned(),
+            Self::Paused => strings.paused,
+            Self::Disconnected => strings.disconnected,
+            Self::ConnectDisplay => strings.connect_display,
+            Self::SelectDisplay => strings.select_display,
+            Self::MovePreview => strings.move_preview,
+            Self::CaptureFailed(code) => return format!("DisplayPIP | {} (0x{code:08X})", strings.capture_failed),
+            Self::FrameError(code) => return format!("DisplayPIP | {} (0x{code:08X})", strings.frame_error),
+        };
+        format!("DisplayPIP | {message}")
+    }
 }
 
 struct FullScreen {
@@ -489,52 +527,78 @@ thread_local! {
     static PREVIEW: RefCell<Option<Preview>> = const { RefCell::new(None) };
 }
 
+unsafe fn set_status(window: HWND, status: PreviewStatus) {
+    let changed = PREVIEW.with(|preview| {
+        let mut preview = preview.borrow_mut();
+        let preview = preview.as_mut().unwrap();
+        if preview.status == status {
+            return false;
+        }
+        preview.status = status;
+        true
+    });
+    if changed {
+        refresh_status_title(window);
+    }
+}
+
+unsafe fn refresh_status_title(window: HWND) {
+    let title = PREVIEW.with(|preview| {
+        let preview = preview.borrow();
+        let preview = preview.as_ref().unwrap();
+        preview.status.title(preview.settings.language.strings())
+    });
+    set_text(window, &title);
+}
+
+unsafe fn append_menu(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, label: &str) -> Result<()> {
+    let label = wide(label);
+    AppendMenuW(menu, flags, id, PCWSTR(label.as_ptr()))
+}
+
+unsafe fn append_submenu(menu: HMENU, label: &str) -> Result<HMENU> {
+    let submenu = CreatePopupMenu()?;
+    if let Err(error) = append_menu(menu, MF_POPUP, submenu.0 as usize, label) {
+        let _ = DestroyMenu(submenu);
+        return Err(error);
+    }
+    Ok(submenu)
+}
+
 unsafe fn refresh_menu(window: HWND) -> Result<()> {
-    let (displays, source, always_on_top, stretch, paused) = PREVIEW.with(|preview| {
+    let (displays, source, always_on_top, stretch, paused, language) = PREVIEW.with(|preview| {
         let preview = preview.borrow();
         let preview = preview.as_ref().unwrap();
         (preview.displays.clone(), preview.settings.source.clone(),
-            preview.settings.always_on_top, preview.settings.stretch, preview.paused)
+            preview.settings.always_on_top, preview.settings.stretch, preview.paused,
+            preview.settings.language)
     });
+    let strings = language.strings();
     let menu = CreateMenu()?;
-    let display_menu = match CreatePopupMenu() {
-        Ok(menu) => menu,
-        Err(error) => {
-            let _ = DestroyMenu(menu);
-            return Err(error);
-        }
-    };
-    if let Err(error) = AppendMenuW(menu, MF_POPUP, display_menu.0 as usize, w!("&Display")) {
-        let _ = DestroyMenu(display_menu);
-        let _ = DestroyMenu(menu);
-        return Err(error);
-    }
     let result = (|| -> Result<()> {
-        let view = CreatePopupMenu()?;
-        if let Err(error) = AppendMenuW(menu, MF_POPUP, view.0 as usize, w!("&View")) {
-            let _ = DestroyMenu(view);
-            return Err(error);
-        }
-        AppendMenuW(view, MF_STRING, ID_MAXIMIZE_RESTORE, w!("Ma&ximize / Restore"))?;
-        AppendMenuW(view, MF_STRING, ID_FULL_SCREEN, w!("&Full Screen\tF11"))?;
+        let display_menu = append_submenu(menu, strings.display)?;
         for (index, display) in displays.iter().enumerate() {
-            let label = wide(&mon_label(display).replace('&', "&&"));
+            let label = mon_label(display, strings).replace('&', "&&");
             let mut flags = MF_STRING;
             if display.matches_source(source.as_deref()) {
                 flags |= MF_CHECKED;
             }
-            AppendMenuW(display_menu, flags, ID_FIRST_DISPLAY + index, PCWSTR(label.as_ptr()))?;
+            append_menu(display_menu, flags, ID_FIRST_DISPLAY + index, &label)?;
         }
-        let label = if always_on_top {
-            w!("Always on &Top: On")
-        } else {
-            w!("Always on &Top: Off")
-        };
-        AppendMenuW(view, MF_STRING, ID_ALWAYS_ON_TOP, label)?;
-        let scaling = if stretch { w!("&Scale: Stretch") } else { w!("&Scale: Fit") };
-        AppendMenuW(view, MF_STRING, ID_SCALING, scaling)?;
-        let playback = if paused { w!("&Play") } else { w!("&Pause") };
-        AppendMenuW(menu, MF_STRING, ID_PLAY_PAUSE, playback)?;
+        let view = append_submenu(menu, strings.view)?;
+        append_menu(view, MF_STRING, ID_MAXIMIZE_RESTORE, strings.maximize_restore)?;
+        append_menu(view, MF_STRING, ID_FULL_SCREEN, &format!("{}\tF11", strings.full_screen))?;
+        let top = if always_on_top { strings.top_on } else { strings.top_off };
+        append_menu(view, MF_STRING, ID_ALWAYS_ON_TOP, top)?;
+        let scaling = if stretch { strings.stretch } else { strings.fit };
+        append_menu(view, MF_STRING, ID_SCALING, scaling)?;
+        let playback = if paused { strings.play } else { strings.pause };
+        append_menu(menu, MF_STRING, ID_PLAY_PAUSE, playback)?;
+        let language_menu = append_submenu(menu, strings.language)?;
+        for (index, option) in Language::ALL.into_iter().enumerate() {
+            let flags = if language == option { MF_STRING | MF_CHECKED } else { MF_STRING };
+            append_menu(language_menu, flags, ID_FIRST_LANGUAGE + index, option.name())?;
+        }
         SetMenu(window, menu)?;
         Ok(())
     })();
@@ -766,14 +830,14 @@ unsafe fn update_capture(window: HWND) {
 
     let Some(source) = source else {
         stop_capture();
-        let title = if has_selection {
-            "DisplayPIP | Source display disconnected"
+        let status = if has_selection {
+            PreviewStatus::Disconnected
         } else if display_count < 2 {
-            "DisplayPIP | Connect another display"
+            PreviewStatus::ConnectDisplay
         } else {
-            "DisplayPIP | Select a source display"
+            PreviewStatus::SelectDisplay
         };
-        set_text(window, title);
+        set_status(window, status);
         return;
     };
 
@@ -792,7 +856,7 @@ unsafe fn update_capture(window: HWND) {
     };
     if overlaps_source {
         stop_capture();
-        set_text(window, "DisplayPIP | Move preview off source display");
+        set_status(window, PreviewStatus::MovePreview);
         return;
     }
 
@@ -804,9 +868,9 @@ unsafe fn update_capture(window: HWND) {
     match Capture::start(window, &source, rect) {
         Ok(capture) => {
             PREVIEW.with(|preview| preview.borrow_mut().as_mut().unwrap().capture = Some(capture));
-            set_text(window, "DisplayPIP");
+            set_status(window, PreviewStatus::Live);
         }
-        Err(error) => set_text(window, &format!("DisplayPIP | Capture failed ({})", error.code())),
+        Err(error) => set_status(window, PreviewStatus::CaptureFailed(error.code().0 as u32)),
     }
 }
 
@@ -824,11 +888,12 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
                 })
             });
             if current {
-                if lparam.0 == 0 {
-                    set_text(window, "DisplayPIP");
+                let status = if lparam.0 == 0 {
+                    PreviewStatus::Live
                 } else {
-                    set_text(window, &format!("DisplayPIP | Frame error (0x{:08X})", lparam.0 as u32));
-                }
+                    PreviewStatus::FrameError(lparam.0 as u32)
+                };
+                set_status(window, status);
             }
             LRESULT(0)
         }
@@ -893,13 +958,29 @@ unsafe extern "system" fn preview_proc(window: HWND, message: u32, wparam: WPARA
                 });
                 drop(feed);
                 if paused {
-                    set_text(window, "DisplayPIP | Paused");
+                    set_status(window, PreviewStatus::Paused);
                 } else {
                     // Play starts a new feed on a new video surface.
                     stop_capture();
                 }
                 replace_menu(window);
                 update_capture(window);
+            } else if let Some(language) = id.checked_sub(ID_FIRST_LANGUAGE)
+                .and_then(|index| Language::ALL.get(index)).copied()
+            {
+                let changed = PREVIEW.with(|preview| {
+                    let mut preview = preview.borrow_mut();
+                    let preview = preview.as_mut().unwrap();
+                    if preview.settings.language == language {
+                        return false;
+                    }
+                    preview.settings.language = language;
+                    true
+                });
+                if changed {
+                    replace_menu(window);
+                    refresh_status_title(window);
+                }
             } else if id >= ID_FIRST_DISPLAY {
                 let changed = PREVIEW.with(|preview| {
                     let mut preview = preview.borrow_mut();
@@ -1012,7 +1093,7 @@ fn main() -> Result<()> {
         PREVIEW.with(|preview| {
             *preview.borrow_mut() = Some(Preview {
                 displays, capture: None, settings, check_placement_on_restore: false, paused: false,
-                full_screen: None, changing_window_mode: false,
+                full_screen: None, changing_window_mode: false, status: PreviewStatus::Live,
             });
         });
         refresh_menu(window)?;
