@@ -1,8 +1,8 @@
 # DisplayPIP
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
+[English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
-<img src="assets/icon.png" alt="DisplayPIP" width="128">
+<img src="../assets/icon.png" alt="DisplayPIP" width="128">
 
 다른 디스플레이의 화면을 크기 조절이 가능한 보기 전용 창에 표시하는 가벼운 Windows 앱입니다.
 
@@ -31,7 +31,7 @@ Windows 11, Direct3D 11 지원 GPU, Windows 디스플레이 설정에 표시되�
 
 ## 감사의 말 및 라이선스
 
-DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)을 기반으로 합니다. 기준 커밋은 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`입니다. Windows Graphics Capture / Direct3D 11 원본 구현에 감사드립니다. 원래 MIT 저작권 및 라이선스 문구는 [LICENSE](LICENSE)에 그대로 보존되어 있습니다. Rust, windows-rs, winresource 및 간접 의존성 기여자에게도 감사드립니다. 정확한 버전과 원문은 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)에 있습니다. DisplayPIP는 화면이 겹쳐진 투명 아이콘을 사용합니다. 번역된 설명은 라이선스 원문을 대체하지 않습니다.
+DisplayPIP는 [Ryu2O77의 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)을 기반으로 합니다. 기준 커밋은 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`입니다. Windows Graphics Capture / Direct3D 11 원본 구현에 감사드립니다. 원래 MIT 저작권 및 라이선스 문구는 [LICENSE](../LICENSE)에 그대로 보존되어 있습니다. Rust, windows-rs, winresource 및 간접 의존성 기여자에게도 감사드립니다. 정확한 버전과 원문은 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)에 있습니다. DisplayPIP는 화면이 겹쳐진 투명 아이콘을 사용합니다. 번역된 설명은 라이선스 원문을 대체하지 않습니다.
 
 ## 문제 해결 및 피드백
 

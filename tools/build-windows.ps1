@@ -15,12 +15,22 @@ $targets = @{
 $versionMatch = [regex]::Match((Get-Content -LiteralPath $manifest -Raw), '(?m)^version\s*=\s*"([^"]+)"')
 if (-not $versionMatch.Success) { throw 'Package version missing from Cargo.toml.' }
 $version = $versionMatch.Groups[1].Value
-$documents = @('README.md', 'README.zh-CN.md', 'README.ja.md', 'README.ko.md', 'README.ru.md',
-    'LICENSE', 'THIRD-PARTY-NOTICES.md', 'RELEASE-CHECKLIST.md')
+# Preserve repository-relative paths so documentation links also work in release ZIPs.
+$documents = @('README.md', 'LICENSE',
+    'docs/README.zh-CN.md', 'docs/README.ja.md', 'docs/README.ko.md', 'docs/README.ru.md',
+    'docs/THIRD-PARTY-NOTICES.md', 'docs/RELEASE-CHECKLIST.md', 'docs/RELEASE-NOTES.md')
 foreach ($document in $documents) {
     if (-not (Test-Path -LiteralPath (Join-Path $project $document))) { throw "Missing release document: $document" }
 }
 $selected = if ($Architecture -eq 'both') { 'arm64', 'x64' } else { $Architecture }
+
+function Copy-ReleaseDocuments([string]$Destination) {
+    foreach ($document in $documents) {
+        $documentPath = Join-Path $Destination $document
+        New-Item -ItemType Directory -Path (Split-Path -Parent $documentPath) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $project $document) -Destination $documentPath -Force
+    }
+}
 
 function Test-PortableExecutable([string]$Executable, [int]$Machine) {
     $bytes = [System.IO.File]::ReadAllBytes($Executable)
@@ -97,9 +107,7 @@ try {
 }
 
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
-foreach ($document in $documents) {
-    Copy-Item -LiteralPath (Join-Path $project $document) -Destination $outputDir -Force
-}
+Copy-ReleaseDocuments $outputDir
 $archives = @()
 foreach ($name in $selected) {
     $destination = Join-Path $outputDir "DisplayPIP-$name.exe"
@@ -109,9 +117,7 @@ foreach ($name in $selected) {
     New-Item -ItemType Directory -Path (Join-Path $staging 'assets') -Force | Out-Null
     try {
         Copy-Item -LiteralPath $destination -Destination $staging
-        foreach ($document in $documents) {
-            Copy-Item -LiteralPath (Join-Path $project $document) -Destination $staging
-        }
+        Copy-ReleaseDocuments $staging
         Copy-Item -LiteralPath (Join-Path $project 'assets\icon.png') -Destination (Join-Path $staging 'assets')
         $archive = Join-Path $outputDir "DisplayPIP-v$version-$name.zip"
         # Use portable forward-slash ZIP paths, including on Windows PowerShell 5.1.
