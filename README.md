@@ -1,6 +1,6 @@
 # DisplayPIP
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
+[English](README.md) · [简体中文](docs/README.zh-CN.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Русский](docs/README.ru.md)
 
 <img src="assets/icon.png" alt="DisplayPIP" width="128">
 
@@ -31,7 +31,7 @@ Source, normal window bounds, scaling, Always on Top, and language are saved in 
 
 ## Acknowledgments and license
 
-DisplayPIP is derived from [ScreenMirror v0.5.0 by Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), baseline commit `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Thank you for the original Windows Graphics Capture / Direct3D 11 implementation. The original MIT copyright and license are preserved in [LICENSE](LICENSE). Thanks also to the Rust, windows-rs, winresource, and transitive dependency contributors; exact versions and supplied license texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). DisplayPIP uses a transparent layered-screen icon.
+DisplayPIP is derived from [ScreenMirror v0.5.0 by Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), baseline commit `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Thank you for the original Windows Graphics Capture / Direct3D 11 implementation. The original MIT copyright and license are preserved in [LICENSE](LICENSE). Thanks also to the Rust, windows-rs, winresource, and transitive dependency contributors; exact versions and supplied license texts are in [THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md). DisplayPIP uses a transparent layered-screen icon.
 
 ## Troubleshooting and feedback
 
@@ -57,3 +57,9 @@ Replace `VERSION` with the version being built.
 Run `Get-FileHash .\DisplayPIP-vVERSION-x64.zip -Algorithm SHA256` (or use the ARM64 filename) and compare the result with the matching line in `SHA256SUMS.txt`.
 
 Replace `VERSION` with the downloaded release version.
+
+## Documentation
+
+- [Release notes](docs/RELEASE-NOTES.md)
+- [Release validation checklist](docs/RELEASE-CHECKLIST.md)
+- [Third-party notices](docs/THIRD-PARTY-NOTICES.md)

@@ -1,8 +1,8 @@
 # DisplayPIP
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
+[English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
-<img src="assets/icon.png" alt="DisplayPIP" width="128">
+<img src="../assets/icon.png" alt="DisplayPIP" width="128">
 
 轻量级 Windows 应用，可在可调整大小的只读预览窗口中显示另一台显示器的画面。
 
@@ -31,7 +31,7 @@
 
 ## 致谢与许可证
 
-DisplayPIP 基于 [Ryu2O77 的 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)，基线提交为 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`。感谢原作者的 Windows Graphics Capture / Direct3D 11 实现。原始 MIT 版权和许可声明完整保留在 [LICENSE](LICENSE)。同时感谢 Rust、windows-rs、winresource 及间接依赖的贡献者；确切版本和原始许可证文本见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。DisplayPIP 使用透明叠层屏幕图标。本地化说明不替代原始许可证。
+DisplayPIP 基于 [Ryu2O77 的 ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0)，基线提交为 `5f6c1d3105ca5d0dd3c1888a467452903f98c120`。感谢原作者的 Windows Graphics Capture / Direct3D 11 实现。原始 MIT 版权和许可声明完整保留在 [LICENSE](../LICENSE)。同时感谢 Rust、windows-rs、winresource 及间接依赖的贡献者；确切版本和原始许可证文本见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。DisplayPIP 使用透明叠层屏幕图标。本地化说明不替代原始许可证。
 
 ## 故障排查与反馈
 

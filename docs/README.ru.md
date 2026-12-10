@@ -1,8 +1,8 @@
 # DisplayPIP
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
+[English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
-<img src="assets/icon.png" alt="DisplayPIP" width="128">
+<img src="../assets/icon.png" alt="DisplayPIP" width="128">
 
 Небольшое приложение Windows для просмотра другого дисплея в окне с изменяемым размером.
 
@@ -31,7 +31,7 @@
 
 ## Благодарности и лицензия
 
-DisplayPIP основан на [ScreenMirror v0.5.0 автора Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), исходный коммит `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Спасибо за исходную реализацию Windows Graphics Capture / Direct3D 11. Первоначальные уведомление об авторском праве и лицензия MIT сохранены без изменений в [LICENSE](LICENSE). Благодарим также участников Rust, windows-rs, winresource и транзитивных зависимостей; точные версии и тексты лицензий — в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). DisplayPIP использует прозрачный значок с наложенными экранами. Переведённые пояснения не заменяют оригиналы лицензий.
+DisplayPIP основан на [ScreenMirror v0.5.0 автора Ryu2O77](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0), исходный коммит `5f6c1d3105ca5d0dd3c1888a467452903f98c120`. Спасибо за исходную реализацию Windows Graphics Capture / Direct3D 11. Первоначальные уведомление об авторском праве и лицензия MIT сохранены без изменений в [LICENSE](../LICENSE). Благодарим также участников Rust, windows-rs, winresource и транзитивных зависимостей; точные версии и тексты лицензий — в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). DisplayPIP использует прозрачный значок с наложенными экранами. Переведённые пояснения не заменяют оригиналы лицензий.
 
 ## Устранение неполадок и обратная связь
 

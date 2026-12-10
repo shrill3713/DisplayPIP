@@ -1,8 +1,8 @@
 # DisplayPIP
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
+[English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md)
 
-<img src="assets/icon.png" alt="DisplayPIP" width="128">
+<img src="../assets/icon.png" alt="DisplayPIP" width="128">
 
 別のディスプレイをサイズ変更可能な閲覧専用ウィンドウに表示する、軽量な Windows アプリです。
 
@@ -31,7 +31,7 @@ Windows 11、Direct3D 11 対応 GPU、および Windows のディスプレイ設
 
 ## 謝辞とライセンス
 
-DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。DisplayPIP は透明な重なり合う画面のアイコンを使用しています。翻訳による説明はライセンス原文に代わるものではありません。
+DisplayPIP は [Ryu2O77 氏の ScreenMirror v0.5.0](https://github.com/Ryu2O77/ScreenMirror/tree/v0.5.0) を基にしています。基点コミットは `5f6c1d3105ca5d0dd3c1888a467452903f98c120` です。Windows Graphics Capture / Direct3D 11 の元の実装に感謝します。元の MIT 著作権表示とライセンスは [LICENSE](../LICENSE) にそのまま保持しています。Rust、windows-rs、winresource、および間接依存の貢献者にも感謝します。正確なバージョンと原文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にあります。DisplayPIP は透明な重なり合う画面のアイコンを使用しています。翻訳による説明はライセンス原文に代わるものではありません。
 
 ## トラブル対処と報告
 
