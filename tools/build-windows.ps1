@@ -17,8 +17,9 @@ if (-not $versionMatch.Success) { throw 'Package version missing from Cargo.toml
 $version = $versionMatch.Groups[1].Value
 # Preserve repository-relative paths so documentation links also work in release ZIPs.
 $documents = @('README.md', 'LICENSE',
-    'docs/README.zh-CN.md', 'docs/README.ja.md', 'docs/README.ko.md', 'docs/README.ru.md',
-    'docs/THIRD-PARTY-NOTICES.md', 'docs/RELEASE-CHECKLIST.md', 'docs/RELEASE-NOTES.md')
+    'docs/README.md', 'docs/USAGE.md', 'docs/ACKNOWLEDGMENTS.md', 'docs/THIRD-PARTY-NOTICES.md',
+    'docs/BUILDING.md', 'docs/RELEASE-CHECKLIST.md',
+    "docs/release-notes/$version/RELEASE-NOTES-$version.md")
 foreach ($document in $documents) {
     if (-not (Test-Path -LiteralPath (Join-Path $project $document))) { throw "Missing release document: $document" }
 }
