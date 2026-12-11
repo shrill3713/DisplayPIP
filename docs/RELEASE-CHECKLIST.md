@@ -1,6 +1,12 @@
-# DisplayPIP v0.6.0 Preview — release validation
+# DisplayPIP v0.6.0 — release validation
 
-## Release identity
+## Full-release approval — 2026-12-11 (Asia/Taipei)
+
+The owner confirmed operation on Intel x64 and confirmed ARM64 only in a virtual machine. This is the basis for the approved full-release designation. No additional per-feature results were supplied; the earlier observations and remaining detailed checks below are retained as historical evidence, not new full-regression results.
+
+The owner approved publication on 2026-12-11 (Asia/Taipei): retain tag v0.6.0 and existing assets, rename the release to “DisplayPIP 0.6.0”, clear the prerelease flag, and designate it as the latest release. The entries below describe the original preview preparation.
+
+## Original preview release identity
 
 - Version: 0.6.0; intended GitHub tag: v0.6.0; draft and prerelease enabled.
 - New transparent layered-screen icon: commit 4353af8, embedded from assets/icon.ico.
@@ -25,9 +31,9 @@ Recorded on 2026-12-08 (Asia/Taipei), using Windows 11 ARM64 in Parallels:
 
 The binaries are unsigned. No installer or code-signing certificate is included.
 
-## Remaining manual validation
+## Detailed checks not individually reconfirmed
 
-- Native x64 live capture on a physical Intel/AMD Windows 11 PC for these exact release binaries.
+- Intel x64 operation is now confirmed by the owner; no new per-feature test log was supplied.
 - Full interactive ARM64 regression of live capture, source choice, Pause/Play, taskbar restore, fullscreen, frameless controls, and language persistence.
 - Recovery after removing the display holding the preview.
 - Mixed-DPI arrangements and portrait source displays.
@@ -35,4 +41,4 @@ The binaries are unsigned. No installer or code-signing certificate is included.
 - Saved normal bounds after maximize/fullscreen changes and relaunch.
 - Direct measurement of the 30 fps presentation cap and matched resource comparisons.
 
-Do not label these checks as passed without recording observations. This preview can be released with these gaps disclosed.
+Do not label these checks as passed without recording observations. Retain these details in the validation record rather than repeating them in the public release notes.
