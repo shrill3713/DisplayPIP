@@ -7,6 +7,8 @@
 
 A lightweight Windows app that shows another display in a resizable, view-only preview window.
 
+Forked from [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror) by Ryu2O77.
+
 ## Get started
 
 1. Open DisplayPIP and choose a source from **Display**.
@@ -41,6 +43,8 @@ See each release for supported systems, Windows downloads, and setup instruction
 # DisplayPIP
 
 轻量级 Windows 应用，可在可调整大小的只读预览窗口中显示另一台显示器的画面。
+
+本项目是 Ryu2O77 的 [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror) 的分支。
 
 ## 开始使用
 
@@ -77,6 +81,8 @@ See each release for supported systems, Windows downloads, and setup instruction
 
 別のディスプレイをサイズ変更可能な閲覧専用ウィンドウに表示する、軽量な Windows アプリです。
 
+Ryu2O77 による [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror) のフォークです。
+
 ## 使い始める
 
 1. DisplayPIP を開き、「ディスプレイ」メニューからソースを選びます。
@@ -112,6 +118,8 @@ See each release for supported systems, Windows downloads, and setup instruction
 
 다른 디스플레이를 크기 조절 가능한 보기 전용 창에 표시하는 가벼운 Windows 앱입니다.
 
+Ryu2O77의 [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror)를 포크한 프로젝트입니다.
+
 ## 시작하기
 
 1. DisplayPIP를 열고 “디스플레이” 메뉴에서 소스를 선택하세요.
@@ -146,6 +154,8 @@ See each release for supported systems, Windows downloads, and setup instruction
 # DisplayPIP
 
 Небольшое приложение Windows для просмотра другого дисплея в окне с изменяемым размером.
+
+Форк проекта [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror) автора Ryu2O77.
 
 ## Начало работы
 
