@@ -16,4 +16,4 @@ Replace `VERSION` with the version being built.
 `dist\windows\DisplayPIP-vVERSION-arm64.zip` · `dist\windows\DisplayPIP-vVERSION-x64.zip` · `dist\windows\SHA256SUMS.txt`
 
 
-Output ZIPs preserve the repository documentation paths so links work after extraction. Developer instructions and validation records are nested under `docs/`.
+The packaging script verifies each unsigned executable and the final ZIP contents before writing the archives and checksums. ZIPs include the executable, user documentation, and license notices.

@@ -27,7 +27,7 @@ The preview is view-only. Protected content or exclusive fullscreen apps may app
 
 ## Requirements and downloads
 
-[Latest release](https://github.com/shrill3713/DisplayPIP/releases/tag/v0.6.0) · [All releases](https://github.com/shrill3713/DisplayPIP/releases)
+[Latest release](https://github.com/shrill3713/DisplayPIP/releases/latest) · [All releases](https://github.com/shrill3713/DisplayPIP/releases)
 
 See each release for supported systems, Windows downloads, and setup instructions.
 
@@ -64,7 +64,7 @@ See each release for supported systems, Windows downloads, and setup instruction
 
 ## 系统要求与下载
 
-[最新版本](https://github.com/shrill3713/DisplayPIP/releases/tag/v0.6.0) · [所有版本](https://github.com/shrill3713/DisplayPIP/releases)
+[最新版本](https://github.com/shrill3713/DisplayPIP/releases/latest) · [所有版本](https://github.com/shrill3713/DisplayPIP/releases)
 
 支持的系统、Windows 下载及设置步骤请参阅各版本的发行说明。
 
@@ -101,7 +101,7 @@ Ryu2O77 による [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror) のフ
 
 ## 動作環境とダウンロード
 
-[最新リリース](https://github.com/shrill3713/DisplayPIP/releases/tag/v0.6.0) · [すべてのリリース](https://github.com/shrill3713/DisplayPIP/releases)
+[最新リリース](https://github.com/shrill3713/DisplayPIP/releases/latest) · [すべてのリリース](https://github.com/shrill3713/DisplayPIP/releases)
 
 対応システム、Windows 版のダウンロード、セットアップ方法は各リリースをご覧ください。
 
@@ -138,7 +138,7 @@ Ryu2O77의 [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror)를 포크한 
 
 ## 시스템 요구 사항 및 다운로드
 
-[최신 릴리스](https://github.com/shrill3713/DisplayPIP/releases/tag/v0.6.0) · [모든 릴리스](https://github.com/shrill3713/DisplayPIP/releases)
+[최신 릴리스](https://github.com/shrill3713/DisplayPIP/releases/latest) · [모든 릴리스](https://github.com/shrill3713/DisplayPIP/releases)
 
 지원 시스템, Windows 다운로드 및 설정 방법은 각 릴리스를 확인하세요.
 
@@ -175,7 +175,7 @@ Ryu2O77의 [ScreenMirror](https://github.com/Ryu2O77/ScreenMirror)를 포크한 
 
 ## Требования и загрузки
 
-[Последний выпуск](https://github.com/shrill3713/DisplayPIP/releases/tag/v0.6.0) · [Все выпуски](https://github.com/shrill3713/DisplayPIP/releases)
+[Последний выпуск](https://github.com/shrill3713/DisplayPIP/releases/latest) · [Все выпуски](https://github.com/shrill3713/DisplayPIP/releases)
 
 Поддерживаемые системы, загрузки для Windows и инструкции по запуску указаны в каждом выпуске.
 
