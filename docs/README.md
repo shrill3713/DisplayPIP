@@ -1,7 +1,7 @@
 # Documentation
 
 - [Usage and troubleshooting](USAGE.md)
-- [Release notes — 0.6.0](release-notes/0.6.0/RELEASE-NOTES-0.6.0.md)
+- [Latest release notes](https://github.com/shrill3713/DisplayPIP/releases/latest)
 - [Acknowledgments and license](ACKNOWLEDGMENTS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
 
